@@ -35,7 +35,7 @@ internal static class CampaignResourceMarkdown
         var b = new StringBuilder("# Campaigns\n");
         if (campaigns.Count == 0)
         {
-            b.Append("\nNo campaigns yet. The campaign tool creates one (action \"create\").\n");
+            b.Append('\n').Append(NoCampaigns.ListText).Append('\n');
             return b.ToString();
         }
 

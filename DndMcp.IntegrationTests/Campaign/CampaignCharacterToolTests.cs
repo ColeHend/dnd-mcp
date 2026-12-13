@@ -828,7 +828,8 @@ public sealed class CampaignCharacterToolPartyTests : IAsyncLifetime
 
         var text = await ScenarioCalls.Fail(_server, "campaign_character", """{"action": "get", "character": "character:nobody"}""");
 
-        Assert.EndsWith("\"character:nobody\": no character by that handle in deep. The party: character:bjorn-mountainfell, character:kaz.", text,
+        // Review combat.9: Kaz has no sheet, and the listing says so, so a model does not pick Kaz for a sheet action.
+        Assert.EndsWith("\"character:nobody\": no character by that handle in deep. The party: character:bjorn-mountainfell, character:kaz (no sheet).", text,
             StringComparison.Ordinal);
     }
 

@@ -43,7 +43,7 @@ public static class FeatureMerge
 
         var expanded = BuildPresets.Expand(baseline);
         var (attacks, attackOrigins) = MergeAttacks(expanded.Attacks ?? [], feature.Attacks ?? []);
-        DslProblems.ThrowIfAny(DslProblems.Messages(FeatureSpecValidator.Instance.Validate(new FeatureInput(feature, attacks))), "feature");
+        DslProblems.ThrowIfAny(DslProblems.Messages(FeatureSpecValidator.Instance.Validate(new FeatureInput(AsResolved(feature, attacks), attacks))), "feature");
 
         var baselineModifiers = expanded.Modifiers ?? [];
         var featureModifiers = feature.Modifiers ?? [];
@@ -70,6 +70,21 @@ public static class FeatureMerge
         };
         return (variant, origins);
     }
+
+    // The feature as resolution will read it: in a variant with one attack, an extra_attack naming none makes that attack
+    // (BuildResolver, contract Stage 1, 1.5), so it is checked so. The variant keeps what the feature said; resolving it
+    // fills the attack in again and prints the Read as line, naming the feature's item.
+    private static FeatureSpec AsResolved(FeatureSpec feature, IReadOnlyList<AttackSpec> attacks) =>
+        BuildResolver.OnlyAttack(attacks) is { } only && feature.Modifiers is { Count: > 0 } modifiers
+            ? new FeatureSpec
+            {
+                Name = feature.Name,
+                Attacks = feature.Attacks,
+                Modifiers = BuildResolver.WithOnlyAttack(modifiers, only),
+                Abilities = feature.Abilities,
+                FightingStyle = feature.FightingStyle,
+            }
+            : feature;
 
     private static (List<AttackSpec> Attacks, List<ItemOrigin> Origins) MergeAttacks(IReadOnlyList<AttackSpec> baseline, IReadOnlyList<AttackSpec> added)
     {

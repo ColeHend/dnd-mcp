@@ -282,7 +282,9 @@ internal static class StartPreparation
         var down = hp == 0;
         if (down && !template.PcLike && !(template.RegeneratesFromZero && template.RegenerationAmount > 0))
         {
-            problems.Add($"{where}: start hp is 0, but it makes no death saves and dies at 0 HP; leave it out, or keep it as a placeholder if what it imposed must still end on its turns.");
+            problems.Add(start.FromEntry
+                ? $"{where}: current_hp is 0, but it makes no death saves and dies at 0 HP; give current_hp 1 or more, leave it out of the fight, or give death_saves true for a named NPC who would be dying."
+                : $"{where}: start hp is 0, but it makes no death saves and dies at 0 HP; leave it out, or keep it as a placeholder if what it imposed must still end on its turns.");
         }
 
         var pc = template.Pc;
@@ -444,6 +446,8 @@ internal static class StartPreparation
         return new CompiledStart
         {
             Hp = hp,
+            FromEntry = start.FromEntry,
+            KeepsFreshHp = start.FromEntry && start.Hp is null,
             TempHp = start.TempHp,
             Down = down,
             Stable = down && start.Stable,

@@ -148,7 +148,8 @@ internal sealed partial class Fight
         foreach (var creature in _c)
         {
             var t = creature.T;
-            var hp = t.Start is not null ? t.AverageHp : t.RolledHp is { } dice ? Math.Max(1, RollFormula(dice)) : t.AverageHp;
+            // A seeded creature's HP is never rolled, unless its start is an entry's that gives no current_hp.
+            var hp = t.Start is { KeepsFreshHp: false } ? t.AverageHp : t.RolledHp is { } dice ? Math.Max(1, RollFormula(dice)) : t.AverageHp;
             creature.Reset(hp);
         }
 

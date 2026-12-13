@@ -4,6 +4,7 @@ using DndMcp.Domain.Characters;
 using DndMcp.Repository.Campaign.Characters;
 using DndMcp.Repository.Campaign.Write;
 using DndMcp.Tests.CampaignScenarios;
+using DndMcp.Tests.CampaignWrite;
 using Xunit;
 
 namespace DndMcp.Tests.CampaignCharacters;
@@ -177,7 +178,103 @@ public sealed class CharacterWriterUpdateTests
 
         var ex = Assert.Throws<DndInputException>(() => world.Update("character:nobody", """{ "level": 2 }"""));
 
-        Assert.EndsWith(" The party: character:hero, character:sidekick.", ex.Message, StringComparison.Ordinal);
+        // Review combat.9: a member with no sheet is marked, as the Characters: listing marks one.
+        Assert.EndsWith(" The party: character:hero (no sheet), character:sidekick (no sheet).", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Update_HandleThatNamesNothingWithNoOneInTheParty_ListsTheCharactersWithASheetFirst()
+    {
+        // B·F3: a party-only listing printed nothing in a campaign whose characters are in no party yet, and the model
+        // guessed another handle. With no one in the party, the live characters are listed instead, a sheet's owner first
+        // (a sheet is what campaign_character and a simulator character entry need); a deleted character is not offered.
+        // One with no sheet is marked, or a model retries a simulation with it and spends a call on the no-sheet refusal.
+        using var f = new WriteFixture();
+        var campaign = f.Campaign("Sea", "dm", "2024");
+        f.Apply(campaign,
+            new CampaignOpSpec { Op = "upsert", Kind = "character", Name = "Anna", Subtype = "npc", Visibility = "party" },
+            new CampaignOpSpec { Op = "upsert", Kind = "character", Name = "Zed", Subtype = "pc", Visibility = "party" },
+            new CampaignOpSpec { Op = "upsert", Kind = "character", Name = "Gone", Subtype = "pc", Visibility = "party" },
+            new CampaignOpSpec { Op = "upsert", Kind = "location", Name = "The Harbor", Visibility = "party" });
+        f.Apply(campaign, new CampaignOpSpec { Op = "delete", Ref = "character:gone" });
+        var writer = new CharacterWriter(f.Db.Database, null);
+        writer.Update(campaign, "character:zed", SheetWorld.Spec("""{ "level": 3 }"""), null, WriteContext.Default);
+
+        var ex = Assert.Throws<DndInputException>(() =>
+            writer.Update(campaign, "character:torch", SheetWorld.Spec("""{ "level": 2 }"""), null, WriteContext.Default));
+
+        Assert.StartsWith("character \"character:torch\": no character by that handle in sea. Create the character first", ex.Message, StringComparison.Ordinal);
+        Assert.EndsWith(", then update its sheet. Characters: character:zed, character:anna (no sheet).", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Update_HandleThatNamesNothingInACampaignWithNoCharacters_SaysItHasNone()
+    {
+        // B·F3: an empty campaign has no handle to list, so the refusal says so, and the model stops guessing handles.
+        using var f = new WriteFixture();
+        var campaign = f.Campaign("Test", "dm", "2024");
+
+        var ex = Assert.Throws<DndInputException>(() =>
+            new CharacterWriter(f.Db.Database, null).Update(campaign, "character:torch", SheetWorld.Spec("""{ "level": 2 }"""), null, WriteContext.Default));
+
+        Assert.Equal(
+            "character \"character:torch\": no character by that handle in test, which has no characters. Create the character first: campaign_write " +
+            "{\"ops\": [{\"op\": \"upsert\", \"kind\": \"character\", \"name\": \"…\"}], \"campaign\": \"test\"}, then update its sheet.",
+            ex.Message);
+    }
+
+    [Fact]
+    public void Damage_HandleThatNamesNothingInACampaignWithNoCharacters_GivesTheCallThatCreatesOne()
+    {
+        // With no character there is no handle to list, so "which has no characters" alone left the model with nothing
+        // to do next: every action, not only update, gives the call that creates one.
+        using var f = new WriteFixture();
+        var campaign = f.Campaign("Test", "dm", "2024");
+
+        var ex = Assert.Throws<DndInputException>(() =>
+            new CharacterWriter(f.Db.Database, null).Damage(campaign, "character:torch", 5, null, WriteContext.Default));
+
+        Assert.Equal(
+            "character \"character:torch\": no character by that handle in test, which has no characters. Create the character first: campaign_write " +
+            "{\"ops\": [{\"op\": \"upsert\", \"kind\": \"character\", \"name\": \"…\"}], \"campaign\": \"test\"}, then update its sheet.",
+            ex.Message);
+    }
+
+    [Fact]
+    public void Update_DmCampaignWithoutCharacterInABigParty_ListsEightAndCountsTheRest()
+    {
+        // The "character is required" party list has the unknown-handle listing's cap (CharacterLookup.MaxListed).
+        using var f = new WriteFixture();
+        var campaign = f.Campaign("Sea", "dm", "2024");
+        var names = Enumerable.Range(0, 9).Select(i => $"Member {(char)('a' + i)}").ToList();
+        f.Apply(campaign, names.Select(n => new CampaignOpSpec { Op = "upsert", Kind = "character", Name = n, Subtype = "pc", Visibility = "party" })
+            .Concat(names.Select(n => Op.Link("character:" + n.ToLowerInvariant().Replace(' ', '-'), "member_of", "faction:the-party"))).ToArray());
+
+        var ex = Assert.Throws<DndInputException>(() =>
+            new CharacterWriter(f.Db.Database, null).Update(f.Reload(campaign), null, SheetWorld.Spec("""{ "level": 2 }"""), null, WriteContext.Default));
+
+        Assert.Equal("character is required in a DM campaign: give the character's handle, one of the party: character:member-a, character:member-b, " +
+                     "character:member-c, character:member-d, character:member-e, character:member-f, character:member-g, character:member-h, and 1 more.",
+            ex.Message);
+    }
+
+    [Fact]
+    public void Update_HandleThatNamesNothingInABigParty_ListsEightAndCountsTheRest()
+    {
+        // The listing is capped (CharacterLookup.MaxListed) so a big table never floods the refusal; the count says more exist.
+        using var f = new WriteFixture();
+        var campaign = f.Campaign("Sea", "dm", "2024");
+        var names = Enumerable.Range(0, 10).Select(i => $"Member {(char)('a' + i)}").ToList();
+        f.Apply(campaign, names.Select(n => new CampaignOpSpec { Op = "upsert", Kind = "character", Name = n, Subtype = "pc", Visibility = "party" })
+            .Concat(names.Select(n => Op.Link("character:" + n.ToLowerInvariant().Replace(' ', '-'), "member_of", "faction:the-party"))).ToArray());
+
+        var ex = Assert.Throws<DndInputException>(() =>
+            new CharacterWriter(f.Db.Database, null).Update(f.Reload(campaign), "character:nobody", SheetWorld.Spec("""{ "level": 2 }"""), null,
+                WriteContext.Default));
+
+        Assert.EndsWith(" The party: character:member-a (no sheet), character:member-b (no sheet), character:member-c (no sheet), " +
+                        "character:member-d (no sheet), character:member-e (no sheet), character:member-f (no sheet), character:member-g (no sheet), " +
+                        "character:member-h (no sheet), and 2 more.", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,6 +1,9 @@
 using System.Reflection;
 using DndMcp.Domain.Core;
 using DndMcp.Domain.Dice;
+using DndMcp.Formatting;
+using DndMcp.Formatting.Campaign;
+using DndMcp.Formatting.Srd;
 using DndMcp.Prompts;
 using DndMcp.Repository.Campaign;
 using DndMcp.Repository.Campaign.Characters;
@@ -89,49 +92,73 @@ internal static class DndMcpServerRegistration
             })
             .WithRequestFilters(filters => filters.AddCallToolFilter(next => async (context, cancellationToken) =>
             {
-                if (context.MatchedPrimitive is McpServerTool tool)
-                {
-                    ToolArgumentGuard.Validate(
-                        tool.ProtocolTool.Name,
-                        tool.ProtocolTool.InputSchema,
-                        context.Params?.Arguments,
-                        tool.Metadata.OfType<MethodInfo>().FirstOrDefault());
-                }
-
+                IReadOnlyList<string> readAs = [];
+                var toolName = context.Params?.Name ?? string.Empty;
                 try
                 {
-                    return await next(context, cancellationToken);
+                    if (context.MatchedPrimitive is McpServerTool tool)
+                    {
+                        // First, so a call the guard refuses is logged too (simulator plan 1.11).
+                        ToolCallLog.ArgumentKeys(context.Services, tool.ProtocolTool.Name, context.Params?.Arguments);
+
+                        // The shape repairs (simulator plan 1.12) rewrite the request's own arguments, so the guard and the
+                        // SDK's binder both read the repaired call.
+                        var method = tool.Metadata.OfType<MethodInfo>().FirstOrDefault();
+                        readAs = ToolArgumentGuard.Repair(tool.ProtocolTool.InputSchema, context.Params?.Arguments, method);
+                        try
+                        {
+                            ToolArgumentGuard.Validate(tool.ProtocolTool.Name, tool.ProtocolTool.InputSchema, context.Params?.Arguments, method);
+                        }
+                        catch (McpException ex) when (ex.GetType() == typeof(McpException))
+                        {
+                            return Refusal(toolName, ex.Message, readAs);
+                        }
+                    }
+
+                    // The Read as lines go after the result, so the formatters that cut leave room for them (ResultRoom).
+                    using var room = ResultRoom.Reserve(readAs.Count == 0 ? 0 : ToolArgumentGuard.ReadAsText(readAs).Length + 1);
+                    try
+                    {
+                        return ToolArgumentGuard.WithReadAs(await next(context, cancellationToken), readAs, ResultCeiling(toolName));
+                    }
+                    catch (DndInputException ex)
+                    {
+                        // Only McpException's message reaches the model; anything else becomes the SDK's generic
+                        // "An error occurred invoking '<tool>'." Translating here, once, means no tool can forget
+                        // to. ToolErrorTests pins the exact text the model receives.
+                        return Refusal(toolName, ex.Message, readAs);
+                    }
+                    catch (SrdIndexUnavailableException ex)
+                    {
+                        // The rules index cannot be built or has been replaced under this server. The message is written for
+                        // the user (which file, what to do), and without it rules lookup would fail with no explanation at all.
+                        // Every other repository exception stays generic: it may carry SQL or data the model must not see.
+                        throw new McpException(ex.Message, ex);
+                    }
+                    catch (CampaignStoreUnavailableException ex)
+                    {
+                        // campaigns.db cannot be used (locked by another process past the busy timeout, read-only, full, from
+                        // a newer dnd-mcp, damaged). The message names the file and what to do; a raw SqliteException would
+                        // reach the model as the generic error and could carry SQL. ToolErrorTests pins it for every campaign
+                        // tool against a campaigns.db from a newer dnd-mcp.
+                        throw new McpException(ex.Message, ex);
+                    }
+                    catch (SqliteException ex) when (context.MatchedPrimitive is McpServerTool { ProtocolTool.Name: var name } && IsCampaignTool(name) &&
+                                                     StoreFailure(context.Services, ex) is { } unavailable)
+                    {
+                        // The same failures met by a read statement rather than at the open or in a write (a damaged page, a
+                        // lock held past the busy timeout): the store maps those only where it opens and writes, and every
+                        // campaign tool reads first (resolving the campaign is a read). Only the campaign tools: any other
+                        // tool's SqliteException is srd.db's, and must not be reported as campaigns.db's.
+                        throw new McpException(unavailable.Message, unavailable);
+                    }
                 }
-                catch (DndInputException ex)
+                catch (McpException ex) when (readAs.Count > 0 && ex.GetType() == typeof(McpException))
                 {
-                    // Only McpException's message reaches the model; anything else becomes the SDK's generic
-                    // "An error occurred invoking '<tool>'." Translating here, once, means no tool can forget
-                    // to. ToolErrorTests pins the exact text the model receives.
-                    throw new McpException(ex.Message, ex);
-                }
-                catch (SrdIndexUnavailableException ex)
-                {
-                    // The rules index cannot be built or has been replaced under this server. The message is written for
-                    // the user (which file, what to do), and without it rules lookup would fail with no explanation at all.
-                    // Every other repository exception stays generic: it may carry SQL or data the model must not see.
-                    throw new McpException(ex.Message, ex);
-                }
-                catch (CampaignStoreUnavailableException ex)
-                {
-                    // campaigns.db cannot be used (locked by another process past the busy timeout, read-only, full, from
-                    // a newer dnd-mcp, damaged). The message names the file and what to do; a raw SqliteException would
-                    // reach the model as the generic error and could carry SQL. ToolErrorTests pins it for every campaign
-                    // tool against a campaigns.db from a newer dnd-mcp.
-                    throw new McpException(ex.Message, ex);
-                }
-                catch (SqliteException ex) when (context.MatchedPrimitive is McpServerTool { ProtocolTool.Name: var name } && IsCampaignTool(name) &&
-                                                 StoreFailure(context.Services, ex) is { } unavailable)
-                {
-                    // The same failures met by a read statement rather than at the open or in a write (a damaged page, a
-                    // lock held past the busy timeout): the store maps those only where it opens and writes, and every
-                    // campaign tool reads first (resolving the campaign is a read). Only the campaign tools: any other
-                    // tool's SqliteException is srd.db's, and must not be reported as campaigns.db's.
-                    throw new McpException(unavailable.Message, unavailable);
+                    // A failure after a repair (the store's, the index's) keeps its text and gains the "Read as:" lines after
+                    // it, as a success does: the model learns what was read even when the call still fails. Only McpException
+                    // itself: the protocol errors derived from it are not tool results.
+                    throw new McpException(ex.Message + ToolArgumentGuard.ReadAsText(readAs), ex);
                 }
             })
             // Prompts and resource reads bypass the call-tool filter, so the same translations are repeated for them:
@@ -203,6 +230,37 @@ internal static class DndMcpServerRegistration
             .WithListResourcesHandler(CampaignResources.ListAsync)
             .WithReadResourceHandler(CampaignResources.ReadAsync);
     }
+
+    /// <summary>
+    /// A refusal, the guard's or a tool's (<see cref="DndInputException"/>), as the tool result the model gets: the text the
+    /// SDK gives a thrown <see cref="McpException"/> ("An error occurred invoking '&lt;tool&gt;': " and the message), then
+    /// the call's "Read as:" lines (a refusal after a repair quotes the name the model sent, and the lines say what was read).
+    /// </summary>
+    /// <remarks>
+    /// Returned, not thrown (Stage 1 review F-H4): the SDK logs every exception a tool call throws at Error, with its message
+    /// and stack, and a refusal's message quotes what the model sent (up to 40 characters of a value) and, since Stage 1, the
+    /// campaign's character handles and encounter names. A refusal is the tool working as meant, not a server failure, so it
+    /// stays out of the log, which a user may paste into a bug report (<see cref="ToolCallLog"/>). ToolErrorTests' exact
+    /// texts prove the model sees what it saw when the SDK built the result.
+    /// </remarks>
+    private static CallToolResult Refusal(string toolName, string message, IReadOnlyList<string> readAs) => new()
+    {
+        IsError = true,
+        Content = [new TextContentBlock { Text = $"An error occurred invoking '{toolName}': {message}{ToolArgumentGuard.ReadAsText(readAs)}" }],
+    };
+
+    /// <summary>
+    /// The most characters a tool's result may have, which the "Read as:" lines appended after it count against
+    /// (<see cref="ToolArgumentGuard.WithReadAs"/>; contract Stage 1, 3.4), or null for a tool whose results are short by
+    /// construction (the dice, encounter and balance tools, rules_search with its limit).
+    /// </summary>
+    internal static int? ResultCeiling(string toolName) => toolName switch
+    {
+        "balance_simulate" => SimulationMarkdown.MaxChars,
+        "rules_get" => SrdMarkdown.MaxChars,
+        _ when IsCampaignTool(toolName) => CampaignMarkdownText.MaxChars,
+        _ => null,
+    };
 
     /// <summary>
     /// The tools that read campaigns.db and can fail on it: the eight campaign tools, all named <c>campaign</c> or

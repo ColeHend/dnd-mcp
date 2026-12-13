@@ -516,20 +516,37 @@ public sealed partial class SimulateToolTests : IClassFixture<McpServerHarness>
     }
 
     [Fact]
-    public async Task CallTool_MonsterByRefFromTheOtherEdition_IsUsedAsGivenWithANote()
+    public async Task CallTool_MonsterByRefFromTheOtherEdition_IsUsedAsGivenWithAReadAsLine()
     {
+        // B·C11: the 2014 ogre's stats in a 2024 fight were visible only in the From column. The Read as line (contract
+        // Stage 1 §3.1) replaces the lookup's own note, which said the same less plainly.
         var text = await Simulate($$"""{"party": {{FighterParty("2024", 2)}}, "enemies": [{"monster": "2014/monster/ogre"}], "iterations": 64, "seed": 1}""");
 
-        Assert.Contains("- Ogre: `2014/monster/ogre` is a 2014 stat block, used as given in this 2024 fight.", text, StringComparison.Ordinal);
+        Assert.Contains("### Notes\n\n- Read as: enemies item 1 monster \"2014/monster/ogre\" → the 2014 Ogre stat block (as the ref says) in this 2024 fight.\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("used as given", text, StringComparison.Ordinal);
         Assert.Contains("| Ogre | enemy | monster 2014/monster/ogre |", text, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task CallTool_TwoEntriesOfOneOtherEditionRef_GiveItsNoteOnce()
+    public async Task CallTool_TwoEntriesOfOneOtherEditionRef_GiveOneLineEach()
     {
+        // Each line names its own item, so two entries of one ref are two lines, never one line twice.
         var text = await Simulate($$"""{"party": {{FighterParty("2024", 2)}}, "enemies": [{"monster": "2014/monster/ogre", "name": "Big"}, {"monster": "2014/monster/ogre", "name": "Small"}], "iterations": 32, "seed": 1}""");
 
-        Assert.Single(Regex.Matches(text, Regex.Escape("- Ogre: `2014/monster/ogre` is a 2014 stat block, used as given in this 2024 fight.")));
+        Assert.Single(Regex.Matches(text, Regex.Escape("- Read as: enemies item 1 monster \"2014/monster/ogre\" → the 2014 Ogre stat block")));
+        Assert.Single(Regex.Matches(text, Regex.Escape("- Read as: enemies item 2 monster \"2014/monster/ogre\" → the 2014 Ogre stat block")));
+    }
+
+    [Fact]
+    public async Task CallTool_ManyRefsFromTheOtherEdition_ShareOneReadAsLine()
+    {
+        // Read as lines are never capped, so a fight of mixed SRD refs says it once: a line each pushed the largest result
+        // past its ceiling.
+        var text = await Simulate($$"""{"party": {{FighterParty("2024", 2)}}, "enemies": [{"monster": "2014/monster/ogre"}, {"monster": "2024/monster/goblin-warrior"}, {"monster": "2014/monster/goblin"}, {"monster": "2014/monster/orc"}], "iterations": 32, "seed": 1}""");
+
+        // The shared line names every monster it covers beside its item (review F-S6).
+        Assert.Contains("- Read as: 3 monsters given by 2014 ref (enemies items 1 Ogre, 3 Goblin and 4 Orc) → their 2014 stat blocks, as the refs say, in this 2024 fight.\n", text, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(text, "Read as: "));
     }
 
     [Theory]
@@ -565,7 +582,13 @@ public sealed partial class SimulateToolTests : IClassFixture<McpServerHarness>
         var text = await Error($$"""{"party": {{FighterParty("2024", 1)}}, "enemies": [{"monster": "Orge", "count": 3}]}""");
 
         Assert.StartsWith(Prefix + "enemies item 1 (Orge): no monster in the 2014 or 2024 SRD is named \"Orge\". Close SRD names: Ogre", text, StringComparison.Ordinal);
-        Assert.Contains("give it as a build with hp and ac instead of monster: {\"name\": \"Orge\", \"build\": ", text, StringComparison.Ordinal);
+
+        // Orchestrator decision on review F-S1: no CR 5 template beside a close SRD name, which is most likely the creature
+        // meant (a template beside "Lich" ran an invented CR 5 "liches"); the build route is still named. A name with no
+        // close SRD name keeps its template (CallTool_NonSrdMonster_RefusalsTemplateRunsAsGiven).
+        Assert.EndsWith("; if one is the monster you mean, pass its ref. If none of the close names is the creature (the SRD has only some of the Monster " +
+                        "Manual), give it as a build with hp and ac instead of monster.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("This entry runs as given", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -736,6 +759,31 @@ public sealed class SimulateToolEncounterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CharacterEntry_CurrentHpAndTempHp_AreTheCallsLaidOverTheSheet()
+    {
+        // Stage 1, 1.7: a character entry is its sheet's entry with the call's fields laid over it; how it starts is
+        // the call's alone (the sheet's maximum stays the maximum).
+        var text = await Simulate("""
+            {"party": [{"character": "character:bjorn-mountainfell", "current_hp": 40, "temp_hp": 6}], "enemies": [{"monster": "2024/monster/ogre"}],
+             "iterations": 200, "seed": 3, "campaign": "deep"}
+            """);
+
+        Assert.Contains("| Björn Mountainfell | party | archetype barbarian (level 8, 2024) | 15 | 40.0 |", text, StringComparison.Ordinal);
+        Assert.Contains("*\nStarting state from the entries: Björn Mountainfell at 40 of 85 HP, with 6 temporary HP.", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Encounter_AnAppendedWoundedEntry_StartsWhereItSays()
+    {
+        await ReefAsync();
+
+        var text = await Simulate("""{"encounter": "current", "party": [{"archetype": "cleric", "level": 8, "current_hp": 9}], "iterations": 200, "seed": 5}""");
+
+        Assert.Contains("| Cleric | party | archetype cleric (level 8, 2024) |", text, StringComparison.Ordinal);
+        Assert.Contains("*\nStarting state from the entries: Cleric at 9 of ", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Encounter_TrackerNameUnlikeTheEntitys_EqualsTheExplicitCallThatNamesTheCharacterSo()
     {
         await Combat("""{"action": "start", "name": "Den", "campaign": "deep", "add_party": false, "combatants": [{"character": "character:bjorn-mountainfell", "name": "The Bear"}, {"srd": "2024/monster/ogre"}]}""");
@@ -778,9 +826,11 @@ public sealed class SimulateToolEncounterTests : IAsyncLifetime
         var text = await Simulate("""{"encounter": "Ambush", "campaign": "deep", "iterations": 200, "seed": 1}""");
 
         Assert.StartsWith("# Encounter \"Ambush\" as a simulation\n\ndeep · planned · 2024 rules · as a fresh fight from its combatants.", text, StringComparison.Ordinal);
-        Assert.Contains("\n- The party is the campaign's current party (Björn Mountainfell, Kaz): the encounter has no party combatants yet.\n", text,
+        Assert.Contains("\n- The party is the campaign's current party (Björn Mountainfell, Kaz): the encounter has no party combatants yet, and combat start adds " +
+            "them unless given add_party false.\n", text,
             StringComparison.Ordinal);
-        Assert.Contains("\n- Kaz is left out: no sheet (give it one with campaign_character update).\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n- Kaz is left out: no sheet (give it one with campaign_character update).\n- A member with no sheet can go in as an archetype entry " +
+                        "of its class and level, e.g. {\"archetype\": \"fighter\", \"level\": 5}.\n", text, StringComparison.Ordinal);
         Assert.Contains("\n# Fight simulation: Björn Mountainfell vs Ogre ×2\n", text, StringComparison.Ordinal);
     }
 
@@ -792,11 +842,31 @@ public sealed class SimulateToolEncounterTests : IAsyncLifetime
         var refused = await Refused("""{"encounter": "Lone", "seed": 1, "iterations": 100}""");
         var given = await Simulate("""{"encounter": "Lone", "party": [{"archetype": "fighter", "level": 5}], "seed": 1, "iterations": 100}""");
 
+        // Review F-C1 (merge.3, ux.13): the notes are sentences before the fix, never nested parentheses, and a custom
+        // combatant's note gives the set call that adds its CR, not "add it with srd", which a homebrew creature cannot follow.
         Assert.Equal(
-            "An error occurred invoking 'balance_simulate': The encounter has no party to simulate (Crab is left out: a custom combatant has no stat " +
-            "block (add it with srd to simulate it).): add party members with sheets (combat add with character), or give party in the call.",
+            "An error occurred invoking 'balance_simulate': The encounter has no party to simulate. Crab is left out: a custom combatant is simulated " +
+            "as a typical creature of its CR, and it has none; give it one: combat {\"action\": \"set\", \"combatants\": [{\"name\": \"Crab\", \"cr\": …}], " +
+            "\"campaign\": \"deep\"}; or give it in this call's party as a build with hp and ac. To simulate it, add party members with sheets " +
+            "(combat add with character), or give party in the call.",
             refused);
         Assert.Contains("\n# Fight simulation: Fighter vs Ogre\n", given, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Encounter_CustomCombatantsWithACr_RunAsTypicalCreaturesOfTheirCr()
+    {
+        // Review F-C1 (merge.3, b10): a homebrew fight's custom combatants (K3) carry hp, ac, cr and resistances; with a CR
+        // each runs as a typical creature of it, named in one note, so the fight simulates instead of being refused.
+        await Combat("""{"action": "start", "name": "Gym", "campaign": "deep", "add_party": false, "combatants": [{"name": "Trainer", "hp": 30, "ac": 12, "side": "party", "resist": ["fire"], "cr": 2}, {"name": "Charizard", "hp": 60, "ac": 15, "immune": ["fire"], "cr": 5}, {"srd": "2024/monster/ogre"}]}""");
+
+        var text = await Simulate("""{"encounter": "Gym", "campaign": "deep", "iterations": 100, "seed": 1}""");
+
+        Assert.Contains("\n- Trainer: no stat block; run as a typical CR 2 creature (to-hit +", text, StringComparison.Ordinal);
+        Assert.Contains(") with its own hp 30 and ac 12, resisting fire.\n", text, StringComparison.Ordinal);
+        Assert.Contains(") with its own hp 60 and ac 15. Its immunity to fire is not simulated: a build takes only resistances.\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n# Fight simulation: Trainer vs Ogre, Charizard\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("add it with srd", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -885,6 +955,76 @@ public sealed class SimulateToolEncounterTests : IAsyncLifetime
         Assert.Contains("| Combatant | Side | From | AC | HP at start | Dropped to 0 |", first, StringComparison.Ordinal);
         Assert.Contains("| Ogre | enemy | monster 2024/monster/ogre | 11 | 38.0 |", first, StringComparison.Ordinal);
         Assert.Contains("- Resumed from a live fight in round 1 at Björn Mountainfell's turn, in its order:", first, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FromState_AnEnemyAsleepAboveZeroHp_IsLeftOutWithANote_AndTheCaveatComesFirstUnderTheHeadline()
+    {
+        // Review R1.2 (the user's Vermilion Gym): an enemy asleep above 0 HP is struck out as defeated and stays out of a
+        // from_state run, but the notes say so with the call that wakes it, and the caveat sits under the headline, first,
+        // so a model quoting "the party wins 100%" reads that the sleepers were assumed never to wake.
+        await Combat("""
+            {"action": "start", "name": "Gym", "campaign": "deep", "add_party": false, "combatants": [
+              {"name": "Raichu", "hp": 35, "ac": 14, "side": "party", "cr": 2}, {"name": "Misty", "hp": 30, "ac": 12, "side": "party", "cr": 1},
+              {"name": "Lt. Surge", "hp": 45, "ac": 13, "cr": 3, "death_saves": true}, {"name": "Grunt", "hp": 22, "ac": 12, "count": 2, "cr": "1/2"}]}
+            """);
+        await Combat("""
+            {"action": "initiative", "rolls": [{"combatant": "Raichu", "total": 20}, {"combatant": "Misty", "total": 18}, {"combatant": "Lt. Surge", "total": 16},
+              {"combatant": "Grunt", "total": 12}]}
+            """);
+        await Combat("""{"action": "concentration", "targets": ["misty"], "spell": "Sleep", "duration": "1 minute"}""");
+        await Combat("""{"action": "condition", "targets": ["Lt. Surge"], "add": ["unconscious"], "duration": "concentration", "source": "misty"}""");
+        await Combat("""{"action": "condition", "targets": ["Grunt 2"], "add": ["unconscious"], "duration": "save ends", "dc": 13, "ability": "wis"}""");
+
+        var text = await Simulate("""{"from_state": true, "iterations": 200, "seed": 1}""");
+
+        Assert.Contains(
+            "\n- Lt. Surge is left out: unconscious from a condition at 45/45 HP, which the tracker counts as defeated. If it can wake during the fight, " +
+            "end the condition first (combat {\"action\": \"condition\", \"targets\": [\"lt-surge\"], \"remove\": [\"unconscious\"], \"campaign\": \"deep\"}) " +
+            "or simulate without from_state.\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n- Grunt 2 is left out: unconscious from a condition at 22/22 HP, which the tracker counts as defeated.", text, StringComparison.Ordinal);
+        Assert.Contains("\n# Fight simulation: Raichu, Misty vs Grunt\n", text, StringComparison.Ordinal);
+        var caveat = text[text.IndexOf("Rounds: mean", StringComparison.Ordinal)..];
+        caveat = caveat[(caveat.IndexOf('\n') + 1)..];
+        Assert.StartsWith("Caveat: Lt. Surge and Grunt 2 (unconscious above 0 HP) are left out; these odds assume they never wake.\n", caveat, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Simulate_UnknownCharacterOrEncounterInANewCampaign_SaysWhatExistsAndHowToRunWithout()
+    {
+        // B·F3, F4, F7, with the probes' own arguments: in a campaign with nothing in it yet, "no character by that handle"
+        // and "no encounter by that name" listed nothing, and the model guessed other names. Now the refusal says the
+        // campaign has none and what to do next, a simulation is told how to run without a tracker fight, and once
+        // characters exist (none of them in the party yet) their handles are listed, the ones with no sheet marked.
+        await Campaign.ScenarioCalls.Call(_server, "campaign", """{"action": "create", "name": "Test", "role": "dm", "ruleset": "2024"}""");
+
+        var character = await Campaign.ScenarioCalls.Fail(_server, "balance_simulate",
+            """{"party": [{"character": "character:torch"}], "enemies": [{"monster": "ogre"}], "iterations": 300, "seed": 1}""");
+        var bare = await Campaign.ScenarioCalls.Fail(_server, "balance_simulate",
+            """{"party": [{"character": "torch"}], "enemies": [{"monster": "ogre"}], "iterations": 300, "seed": 1}""");
+        var encounter = await Campaign.ScenarioCalls.Fail(_server, "balance_simulate",
+            """{"party": null, "enemies": null, "iterations": 300, "seed": 1, "encounter": "goblin ambush"}""");
+
+        // A simulation has a better way out than creating the character: an archetype entry needs no sheet (lane C's C-1,
+        // passed by SimulateTools). It takes the create call's place here, and comes before the listing below. Review merge.8:
+        // "of its class and level, e.g.", so a level 9 wizard is not run as the example's fighter 5.
+        const string Create = " A member with no sheet can go in as an archetype entry of its class and level, e.g. {\"archetype\": \"fighter\", \"level\": 5}.";
+        Assert.EndsWith("character \"character:torch\": no character by that handle in test, which has no characters." + Create, character, StringComparison.Ordinal);
+        Assert.EndsWith("character \"torch\": no character by that handle in test, which has no characters." + Create, bare, StringComparison.Ordinal);
+        Assert.Equal(
+            "An error occurred invoking 'balance_simulate': encounter \"goblin ambush\": no encounter by that name in test, which has no encounters: " +
+            "start one with combat {\"action\": \"start\", \"name\": …, \"campaign\": \"test\"}. " +
+            "To simulate a fight the tracker does not hold, leave encounter out and give party and enemies.",
+            encounter);
+
+        await Campaign.ScenarioCalls.Call(_server, "campaign_write",
+            """{"ops": [{"op": "upsert", "kind": "character", "name": "Torchbearer", "subtype": "pc"}, {"op": "upsert", "kind": "character", "name": "Ash", "subtype": "pc"}]}""");
+        var listed = await Campaign.ScenarioCalls.Fail(_server, "balance_simulate",
+            """{"party": [{"character": "character:torch"}], "enemies": [{"monster": "ogre"}], "iterations": 300, "seed": 1}""");
+
+        Assert.EndsWith("no character by that handle in test." + Create + " " +
+                        "Characters: character:ash (no sheet), character:torchbearer (no sheet).", listed,
+            StringComparison.Ordinal);
     }
 
     // A fight too big to simulate: Björn and 40 enemies (Kaz has no sheet, so the simulation leaves him out).
@@ -1076,9 +1216,12 @@ public sealed class SimulateToolEncounterTests : IAsyncLifetime
     [InlineData("""{"character": "character:bjorn-mountainfell", "count": 2}""", "party item 1 (character:bjorn-mountainfell): a character is one creature; leave count out.")]
     [InlineData("""{"character": "character:bjorn-mountainfell", "edition": "2014"}""", "party item 1 (character:bjorn-mountainfell): a character fights under its sheet's ruleset")]
     [InlineData("""{"character": "character:nobody"}""", "party item 1 (character:nobody): ")]
+    // A member with no sheet can still fight as a class archetype, which needs no sheet (Stage 1, lane C's C-1): the refusal
+    // offers that beside making a sheet, so a model asked for odds today is not sent off to build a sheet first.
     [InlineData("""{"character": "character:kaz"}""",
         "party item 1 (character:kaz): Kaz has no sheet to simulate yet; make one with campaign_character {\"action\": \"update\", \"character\": \"character:kaz\", " +
-        "\"sheet\": {\"level\": …}, \"campaign\": \"deep\"}, or leave Kaz out.")]
+        "\"sheet\": {\"level\": …}, \"campaign\": \"deep\"}, give an archetype entry in its place, e.g. {\"archetype\": \"fighter\", \"level\": 5}, " +
+        "or leave Kaz out.")]
     [InlineData("""{"character": "character:harbour-master"}""",
         "party item 1 (character:harbour-master): Harbour Master's sheet has no classes (only level 4), so there is no archetype to simulate: give the sheet " +
         "a sim_profile (and classes) or leave Harbour Master out.")]
@@ -1089,6 +1232,17 @@ public sealed class SimulateToolEncounterTests : IAsyncLifetime
 
         // One problem, in the Domain's own words for a simulation's problems (DslProblems).
         Assert.StartsWith("An error occurred invoking 'balance_simulate': Invalid simulation: " + message, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Character_CurrentHpAboveTheSheetsMaximum_NamesTheSheet()
+    {
+        // Review pins.8: the maximum was called "its hp", a field the call never gave; it is the sheet's.
+        var text = await Refused("""{"party": [{"character": "character:bjorn-mountainfell", "current_hp": 999}], "enemies": [{"monster": "Ogre"}], "campaign": "deep", "seed": 1}""");
+
+        Assert.Matches(new System.Text.RegularExpressions.Regex(
+            @"Invalid simulation: party item 1 \(character:bjorn-mountainfell\): current_hp is 999, above its hit point maximum, (\d+) \(Björn Mountainfell's sheet's max_hp\); " +
+            @"give current_hp \1 or less, or set hp to give it a higher maximum\.$"), text);
     }
 
     [Fact]

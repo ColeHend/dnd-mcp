@@ -362,11 +362,12 @@ public sealed partial class CampaignWriteToolTests : IClassFixture<McpServerHarn
     }
 
     [Theory]
-    [InlineData("""[{"op": "upsert", "kind": "character", "name": "X", "stauts": "dead"}]""", "argument 'ops' item 1 has unknown field 'stauts' (fields: op, ref, kind, name, ")]
+    [InlineData("""[{"op": "upsert", "kind": "character", "name": "X", "stauts": "dead"}]""", "argument 'ops' item 1 has unknown field 'stauts' (did you mean 'status'?)")]
     [InlineData("""[{"op": "fact", "statement": "X", "known_by": [{"who": "party", "knownas": "the king"}]}]""", "argument 'ops' item 1 field 'known_by' item 1 has unknown field 'knownas'")]
     [InlineData("""[{"op": "fact", "statement": "X", "gate": {"afterr": ["f:1"]}}]""", "argument 'ops' item 1 field 'gate' has unknown field 'afterr'")]
     [InlineData("""[{"op": "upsert", "kind": "character", "name": "X", "sort_key": "high"}]""", "argument 'ops' item 1 field 'sort_key' should be number")]
-    [InlineData("""{"op": "upsert"}""", "argument 'ops' should be array")]
+    // One op where the list goes is read as a list of it (simulator plan 1.12); a word still refuses.
+    [InlineData("\"upsert\"", "argument 'ops' should be array")]
     public async Task CallTool_OpsTheSchemaRefuses_GuardNamesTheItemAndField(string ops, string problem)
     {
         var slug = CampaignWriteSetup.CreateCampaign(_server);

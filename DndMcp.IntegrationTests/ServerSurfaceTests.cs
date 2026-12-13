@@ -145,7 +145,7 @@ public sealed partial class ServerSurfaceTests : IClassFixture<McpServerHarness>
     /// three left at the last release, and then the registry and <c>claude mcp list</c> show a new server under an old
     /// version, which is how an update looks like nothing changed.
     /// </summary>
-    public const string ExpectedVersion = "0.7.0";
+    public const string ExpectedVersion = "0.7.1";
 
     // Claude Code truncates tool descriptions and server instructions here (CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH).
     private const int DescriptionLimit = 2048;
@@ -156,8 +156,9 @@ public sealed partial class ServerSurfaceTests : IClassFixture<McpServerHarness>
     // The contract's budget for campaign_write's typed ops before they must be published untyped (CheckedAsAttribute).
     private const int CampaignWriteSchemaLimit = 24_000;
 
-    // What is still to come (Phase 8): Phase 7's character sheets and combat tracker exist now (campaign_character, combat).
-    private const string LaterBuildsLine = "More tools arrive in later builds: markdown export and import.";
+    // Simulator plan 1.14: what a tool missing from the model's list means, and what to do about it.
+    private const string BlockedToolsLine =
+        "If a tool named here is missing from your tool list, the user's client has blocked it: ask them to allow it in the client's tool settings, then start a new chat.";
 
     private readonly McpServerHarness _server;
     private readonly OneCampaignServer _campaign;
@@ -544,38 +545,44 @@ public sealed partial class ServerSurfaceTests : IClassFixture<McpServerHarness>
         Assert.Matches(named, _server.Client.ServerInstructions);
     }
 
-    [Theory]
-    // A promise of something that already exists tells the model it is not there yet: the rules tools (Phase 2), the
-    // encounter tool (Phase 3), the balance tools ("damage per round … arrive in later builds", "combat simulation
-    // arrives"; Phases 4 and 5), the campaign tools ("campaign tracking", Phase 6) and the character sheets and live combat
-    // tracker (campaign_character and combat, Phase 7).
-    [InlineData("rules")]
-    [InlineData("encounter")]
-    [InlineData("damage")]
-    [InlineData("balance")]
-    [InlineData("simulat")]
-    [InlineData("campaign")]
-    [InlineData("tracking")]
-    [InlineData("character")]
-    [InlineData("sheet")]
-    [InlineData("combat")]
-    public void ServerInstructions_LaterBuildsLine_PromisesNothingTheServerHas(string word)
+    [Fact]
+    public void ServerInstructions_BlockedToolsLine_IsTheLastLineAndSendsTheModelToTheUser()
     {
-        var later = InstructionLine("More tools arrive");
+        // Stage 0 of the simulator plan: Claude Desktop had blocked 15 of the 17 tools one by one, and the model, unable to
+        // reach balance_simulate, told the user the simulator did not work. The server cannot see which tools a client
+        // hides, but these instructions arrive at initialize whatever is blocked, so they are the one place that can say a
+        // missing tool is blocked, not absent, and that the user can allow it. It ends with a new chat because a chat keeps
+        // the tool list it began with: allowing the tools mid-chat did not bring them back. Pinned whole: a substring would
+        // pass a line that told the model to give up.
+        var lines = _server.Client.ServerInstructions!.Split('\n');
 
-        Assert.DoesNotContain(word, later, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(BlockedToolsLine, lines[^1]);
+        Assert.Single(lines, l => l.Contains("blocked", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
-    public void ServerInstructions_LaterBuildsLine_NamesOnlyMarkdownExportAndImport()
+    public void ServerInstructions_PromiseNoLaterBuilds()
     {
-        // What is still to come is Phase 8's markdown export and import, on the one line that says anything is coming, and
-        // the last line, so Phase 8 drops it whole when it adds its tool's line.
-        var lines = _server.Client.ServerInstructions!.Split('\n');
+        // D12: the "More tools arrive in later builds: markdown export and import." line gave its room to the blocked-tools
+        // line. A promise of what is to come tells the model nothing it can act on, and a promise of something already here
+        // (as it once named the rules, balance, campaign and combat tools) tells the model the tool is missing.
+        var instructions = _server.Client.ServerInstructions!;
 
-        Assert.Equal(LaterBuildsLine, InstructionLine("More tools arrive"));
-        Assert.Equal(LaterBuildsLine, lines[^1]);
-        Assert.Single(lines, l => l.Contains("later build", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain("later build", instructions, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("More tools arrive", instructions, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ServerInstructions_SimulateLine_SaysArchetypesBuildsAndMonstersNeedNoCampaign()
+    {
+        // Stage 0 of the simulator plan: asked to "run the combat balance simulator for my party", a model met only "There
+        // are no campaigns yet" and reported the simulator broken, though a fight of class archetypes needs no campaign.
+        // Under tool search this line is all the model knows of balance_simulate until it opens the tool, so it says so
+        // here. Sheets (a campaign's characters) do need one, and the same clause says so, so a small model reads "no
+        // campaign" as covering the first three only.
+        var simulate = InstructionLine("- balance_simulate: ");
+
+        Assert.Contains("(class archetypes, builds and monsters need no campaign; sheets do)", simulate, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -990,9 +997,11 @@ public sealed partial class ServerSurfaceTests : IClassFixture<McpServerHarness>
 
         Assert.Contains("object", Types(combatant));
         Assert.Equal(
-            ["ac", "character", "count", "death_saves", "hidden", "hp", "init_bonus", "max_hp_reduction", "name", "side", "srd"],
+            ["ac", "character", "count", "cr", "death_saves", "hidden", "hp", "immune", "init_bonus", "max_hp_reduction", "name", "resist", "side", "srd", "uses",
+             "vulnerable"],
             combatant.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.False(combatant.GetProperty("properties").GetProperty("hp").TryGetProperty("type", out _), "hp is typed");
+        Assert.False(combatant.GetProperty("properties").GetProperty("cr").TryGetProperty("type", out _), "cr is typed"); // "1/2" and 0.5 (K3)
         foreach (var typed in new[] { "parts", "rolls", "loot", "currency" })
         {
             Assert.Contains("object", Types(properties.GetProperty(typed).GetProperty("items")));
@@ -1037,6 +1046,23 @@ public sealed partial class ServerSurfaceTests : IClassFixture<McpServerHarness>
 
         Assert.All(DndMcp.Domain.Simulation.Archetypes.ArchetypeCatalog.Names, name => Assert.Contains(name, description, StringComparison.Ordinal));
         Assert.Contains("{\"monster\": \"ogre\", \"count\": 3}", description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task BalanceSimulate_Description_OpensWithNoCampaignAndTheSmallestCall()
+    {
+        // Stage 0: a model told only "There are no campaigns yet" said the simulator did not work. The first line says no
+        // campaign is needed and the second is the smallest call (contract Stage 1, 1.2); 1,950 characters is Stage 1's
+        // budget, under the 2,048 pin, leaving room for later fields.
+        var description = (await GetToolAsync("balance_simulate")).Description;
+        var lines = description.Split('\n');
+
+        Assert.Contains("Needs no campaign or sheets: class and level are enough.", lines[0], StringComparison.Ordinal);
+        Assert.Equal("Example: " + DndMcp.Tools.SimulateTools.SmallestCall, lines[1]);
+        // The death figure as the headline leads with it (1.4), and what from_state resumes (check S-C12).
+        Assert.Contains("P(a party member dies or is left dying)", description, StringComparison.Ordinal);
+        Assert.Contains("from its HP, slots, conditions and turn.", description, StringComparison.Ordinal);
+        Assert.True(description.Length <= 1_950, $"balance_simulate's description is {description.Length} characters; Stage 1's budget is 1,950.");
     }
 
     [Fact]

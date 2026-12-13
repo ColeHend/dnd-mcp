@@ -33,7 +33,8 @@ namespace DndMcp.Domain.Combat;
 internal static class CombatTurns
 {
     /// <summary>The end of <paramref name="id"/>'s turn (or of its place, when it takes no turn: expiries only).</summary>
-    public static void EndOfTurn(CombatWork w, string id, bool place)
+    /// <param name="prompts">At a place: its save prompts too (a creature asleep from a condition, review F-C4).</param>
+    public static void EndOfTurn(CombatWork w, string id, bool place, bool prompts = false)
     {
         foreach (var holder in w.All)
         {
@@ -72,7 +73,7 @@ internal static class CombatTurns
             }
         }
 
-        if (place)
+        if (place && !prompts)
         {
             return;
         }
@@ -88,7 +89,7 @@ internal static class CombatTurns
                 CombatCalls.Combat("condition", ("targets", new[] { c.Address }), ("remove", new[] { condition.Name })));
         }
 
-        if (c.Surprised && !w.Is2024)
+        if (c.Surprised && !w.Is2024 && !place)
         {
             w.Put(c with { Surprised = false });
             w.Automatic(K.Surprised, id, $"{c.Name} is no longer surprised (its first turn ended)");
@@ -212,6 +213,19 @@ internal static class CombatTurns
             }
 
             var candidate = w.Get(order[nextIndex].Id);
+            if (!CombatOrder.TakesTurns(candidate))
+            {
+                // Its place's start first (review F-C3): a sleep that ends at the start of the sleeper's own turn ("until the
+                // start of its next turn", rounds anchored on it) leaves it able to act on that turn, so it takes it,
+                // back in the fight in the same step. The rest of the turn's start runs below; its expiries are gone.
+                StartOfTurn(w, candidate.Id, place: true);
+                if (CombatOrder.TakesTurns(w.Get(candidate.Id)))
+                {
+                    w.Undefeat(candidate.Id);
+                    candidate = w.Get(candidate.Id);
+                }
+            }
+
             if (CombatOrder.TakesTurns(candidate))
             {
                 w.Turn = candidate.Id;
@@ -219,8 +233,9 @@ internal static class CombatTurns
                 return;
             }
 
-            StartOfTurn(w, candidate.Id, place: true);
-            EndOfTurn(w, candidate.Id, place: true);
+            // A creature asleep from a condition (above 0 HP) still gets its save prompts at the end of its place (review
+            // F-C4): one that wakes only on a save would otherwise sleep until the model remembered. 0 HP is unchanged.
+            EndOfTurn(w, candidate.Id, place: true, prompts: Asleep(w.Get(candidate.Id)));
             index = nextIndex;
         }
 
@@ -255,7 +270,7 @@ internal static class CombatTurns
         foreach (var before in order.TakeWhile(c => c.Id != first.Id))
         {
             StartOfTurn(w, before.Id, place: true);
-            EndOfTurn(w, before.Id, place: true);
+            EndOfTurn(w, before.Id, place: true, prompts: Asleep(w.Get(before.Id)));
         }
 
         w.Turn = first.Id;
@@ -276,6 +291,14 @@ internal static class CombatTurns
             Restore = w.Restores,
             Changes = w.AutomaticLines,
         }))!;
+
+    /// <summary>
+    /// Passed over only because it is asleep: alive, above 0 HP (or unknown), Unconscious from a condition, not the drop's
+    /// or a knock-out's (review F-C4). Its save prompts still come at the end of its place.
+    /// </summary>
+    internal static bool Asleep(CombatantState c) =>
+        !c.Removed && !c.Dead && c.Hp is null or > 0 &&
+        c.Conditions.Any(x => string.Equals(x.Name, V.Conditions.Unconscious, StringComparison.Ordinal) && x.Duration != D.ZeroHp && !x.KnockOut);
 
     private static int IndexOf(IReadOnlyList<CombatantState> order, string? id)
     {

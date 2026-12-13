@@ -110,6 +110,112 @@ public sealed partial class EncounterToolTests : IClassFixture<McpServerHarness>
         var text = await Success("""{"party":[5,5,5,5],"monsters":[{"name":"ogres","count":3}]}""");
 
         Assert.Contains("| Ogre (`2024/monster/ogre`) | 2 | 450 | 3 | 1,350 |", text, StringComparison.Ordinal);
+        Assert.Contains("**Notes:**\n- Read as: monsters item 1 name \"ogres\" → monster \"Ogre\", count 3.\n", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // Review P5.1: a plural with no number in it is read as its singular, as balance_simulate reads it, with a Read as line.
+    // "ogres" counted one Ogre with no word, so a model believed it had scored several; "liches" with a count was refused.
+    [InlineData("ogres", "", "| Ogre (`2024/monster/ogre`) | 2 | 450 | 1 | 450 |",
+        "monsters item 1 name \"ogres\" → monster \"Ogre\", count 1 (a plural with no count is read as one; give count for more).")]
+    [InlineData("liches", ",\"count\":2", "| Lich (`2024/monster/lich`) | 21 | 33,000 | 2 | 66,000 |",
+        "monsters item 1 name \"liches\" → monster \"Lich\", count 2.")]
+    [InlineData("Pegasi", ",\"count\":3", "| Pegasus (`2024/monster/pegasus`) | 2 | 450 | 3 | 1,350 |",
+        "monsters item 1 name \"Pegasi\" → monster \"Pegasus\", count 3.")]
+    // Review R5.1: in capitals or with trailing punctuation it counted one with no note; "PEGASI" was refused.
+    [InlineData("OGRES", "", "| Ogre (`2024/monster/ogre`) | 2 | 450 | 1 | 450 |",
+        "monsters item 1 name \"OGRES\" → monster \"Ogre\", count 1 (a plural with no count is read as one; give count for more).")]
+    [InlineData("Ogres.", "", "| Ogre (`2024/monster/ogre`) | 2 | 450 | 1 | 450 |",
+        "monsters item 1 name \"Ogres.\" → monster \"Ogre\", count 1 (a plural with no count is read as one; give count for more).")]
+    [InlineData("PEGASI", "", "| Pegasus (`2024/monster/pegasus`) | 2 | 450 | 1 | 450 |",
+        "monsters item 1 name \"PEGASI\" → monster \"Pegasus\", count 1 (a plural with no count is read as one; give count for more).")]
+    // Review R6.1: a plural with an article keeps its plural reading.
+    [InlineData("the ogres", "", "| Ogre (`2024/monster/ogre`) | 2 | 450 | 1 | 450 |",
+        "monsters item 1 name \"the ogres\" → monster \"Ogre\", count 1 (a plural with no count is read as one; give count for more).")]
+    [InlineData("the liches", ",\"count\":2", "| Lich (`2024/monster/lich`) | 21 | 33,000 | 2 | 66,000 |",
+        "monsters item 1 name \"the liches\" → monster \"Lich\", count 2.")]
+    [InlineData("ogres stat block", "", "| Ogre (`2024/monster/ogre`) | 2 | 450 | 1 | 450 |",
+        "monsters item 1 name \"ogres stat block\" → monster \"Ogre\", count 1 (a plural with no count is read as one; give count for more).")]
+    public async Task CallTool_PluralName_IsReadAsItsSingularWithANote(string name, string count, string row, string line)
+    {
+        var text = await Success($$"""{"party":[5,5,5,5],"monsters":[{"name":"{{name}}"{{count}}}]}""");
+
+        Assert.Contains(row, text, StringComparison.Ordinal);
+        Assert.Contains($"**Notes:**\n- Read as: {line}\n", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CallTool_PluralNameForBothEditions_NamesEachEditionsMonster()
+    {
+        // Review P5.1: "goblins" is the 2014 Goblin and the 2024 Goblin Warrior; naming only the first hid the rename.
+        var text = await Success("""{"party":[3,3,3,3],"monsters":[{"name":"goblins","count":4}],"edition":"both"}""");
+
+        Assert.Contains(
+            "**Notes:**\n- Read as: monsters item 1 name \"goblins\" → monster \"Goblin\" (2014) / \"Goblin Warrior\" (2024), count 4.\n", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CallTool_SrdNameThatIsPlural_HasNoReadAsNote()
+    {
+        // Review P5.1: only a plural that is no SRD name is read as its singular; Swarm of Bats is a monster as written.
+        var text = await Success("""{"party":[3,3,3,3],"monsters":[{"name":"Swarm of Bats"}]}""");
+
+        Assert.Contains("| Swarm of Bats (`2024/monster/swarm-of-bats`) |", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Read as", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // Review R6.1: an SRD name that ends in s, written with an article or a trailing kind word, is no plural; it was read as
+    // one with a note that told the model it had sent a plural.
+    [InlineData("the Pegasus", "2024", "| Pegasus (`2024/monster/pegasus`) | 2 | 450 | 1 | 450 |")]
+    [InlineData("the Swarm of Bats", "2024", "| Swarm of Bats (`2024/monster/swarm-of-bats`) | 1/4 | 50 | 1 | 50 |")]
+    [InlineData("the rhinoceros", "2014", "| Rhinoceros (`2014/monster/rhinoceros`) | 2 | 450 | 1 | 450 |")]
+    [InlineData("an octopus", "2014", "| Octopus (`2014/monster/octopus`) | 0 | 10 | 1 | 10 |")]
+    [InlineData("Pegasus stat block", "2024", "| Pegasus (`2024/monster/pegasus`) | 2 | 450 | 1 | 450 |")]
+    public async Task CallTool_SingularSrdNameWithAnArticle_HasNoReadAsNote(string name, string edition, string row)
+    {
+        var text = await Success($$"""{"party":[5,5,5,5],"monsters":[{"name":"{{name}}"}],"edition":"{{edition}}"}""");
+
+        Assert.Contains(row, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Read as", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // Review F-S1 (ux.4): a count written into a name is read as balance_simulate reads it, with a Read as line first in the
+    // notes. The refusal's template scored one "Ogre x3" by a CR, a third of the XP.
+    [InlineData("Ogre x3", "")]
+    [InlineData("3 ogres", "")]
+    [InlineData("Ogre x3", ",\"count\":3")]
+    public async Task CallTool_CountInAName_IsReadAsTheCount(string name, string count)
+    {
+        var text = await Success($$"""{"party":[5,5,5,5],"monsters":[{"name":"{{name}}"{{count}}}]}""");
+
+        Assert.Contains("| Ogre (`2024/monster/ogre`) | 2 | 450 | 3 | 1,350 |", text, StringComparison.Ordinal);
+        Assert.Contains($"**Notes:**\n- Read as: monsters item 1 name \"{name}\" → monster \"Ogre\", count 3.\n", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CallTool_CountInANameAndADifferentCount_IsRefusedNamingBoth()
+    {
+        var text = await Error("""{"party":[5],"monsters":[{"name":"Ogre x3","count":2}]}""");
+
+        Assert.Equal(
+            Prefix + "monsters item 1: name \"Ogre x3\" carries a count of 3, but count is 2; give the name alone and the count you mean, e.g. " +
+            "{\"name\": \"Ogre\", \"count\": 3}.",
+            text);
+    }
+
+    [Fact]
+    public async Task CallTool_CountInANameThatIsNoMonster_KeepsTheCountInTheCrTemplate()
+    {
+        // The template carries the count and leaves it out of the label, so following it scores three Glorps, not one.
+        var text = await Error("""{"party":[5],"monsters":[{"name":"Glorp x3"}]}""");
+
+        Assert.Equal(
+            Prefix + "monsters item 1: no monster in the 2014 or 2024 SRD is named \"Glorp x3\". The name carries a count: for 3 of an SRD monster, give its " +
+            "name or ref alone with \"count\": 3. For a monster the SRD does not have (it has only some of the Monster Manual), give the CR from its stat " +
+            "block, with name as a label: {\"name\": \"Glorp\", \"cr\": \"<its CR>\", \"count\": 3}.",
+            text);
     }
 
     [Fact]
@@ -431,7 +537,8 @@ public sealed partial class EncounterToolTests : IClassFixture<McpServerHarness>
     // ToolArgumentGuard inside monsters: every one of these fails in the SDK's binder or binds wrongly without it.
     [Theory]
     [InlineData("""[{"monster":"Ogre","qty":3}]""",
-        "argument 'monsters' item 1 has unknown field 'monster' (fields: ref, name, cr, count, exclude, lair); argument 'monsters' item 1 has unknown field 'qty' (fields: ref, name, cr, count, exclude, lair)")]
+        // Simulator plan 1.5: each unknown field names the one to use, here the monster's name field and count.
+        "argument 'monsters' item 1 has unknown field 'monster' (did you mean 'name'?); argument 'monsters' item 1 has unknown field 'qty' (did you mean 'count'?)")]
     [InlineData("""[{"name":"Ogre","count":"three"}]""", "argument 'monsters' item 1 field 'count' should be integer but was the string \"three\"")]
     [InlineData("""[{"name":"Ogre","count":2.5}]""", "argument 'monsters' item 1 field 'count' should be integer but was the number 2.5")]
     [InlineData("""[{"name":"Ogre","count":null}]""", "argument 'monsters' item 1 field 'count' should be integer but was null")]
@@ -483,7 +590,8 @@ public sealed partial class EncounterToolTests : IClassFixture<McpServerHarness>
 
         Assert.Equal(
             Prefix + "There are no campaigns yet. Create one with campaign {\"action\": \"create\", \"name\": \"…\", \"role\": \"player\" or \"dm\", " +
-            "\"ruleset\": \"2024\"}.",
+            "\"ruleset\": \"2024\"}. " +
+            "Fight odds, encounter difficulty and DPR need no campaign: e.g. balance_simulate with {\"archetype\": \"fighter\", \"level\": 5} entries.",
             text);
         Assert.False(File.Exists(Path.Combine(_server.DataDirectory, "campaigns.db")), "party \"campaign\" created campaigns.db.");
     }

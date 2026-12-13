@@ -306,6 +306,7 @@ public static partial class CombatTracker
                         Legendary = restore.Legendary,
                         ReactionUsed = restore.ReactionUsed,
                         Surprised = restore.Surprised,
+                        Defeated = restore.Defeated ?? c.Defeated,
                     });
                 }
             }

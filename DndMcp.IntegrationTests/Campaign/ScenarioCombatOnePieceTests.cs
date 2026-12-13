@@ -634,7 +634,7 @@ public sealed class ScenarioCombatOnePieceTests(ScenarioCombatOnePiecePlay play)
             "one-piece · planned · 2024 rules · as a fresh fight from its combatants. The report below is the one an explicit call with the same entries " +
             "and seed gives; these notes are this encounter's own.\n\n" +
             "- The party is the campaign's current party (Björn Mountainfell, The amethyst Dragon Slayer, The fishman monk): the encounter has no party " +
-            "combatants yet.\n\n",
+            "combatants yet, and combat start adds them unless given add_party false.\n\n",
             play.PlannedSimulation[..at]);
         Assert.Equal(play.SimulationExplicit, play.PlannedSimulation[at..]);
 
@@ -642,8 +642,8 @@ public sealed class ScenarioCombatOnePieceTests(ScenarioCombatOnePiecePlay play)
         var text = play.SimulationExplicit;
         Assert.StartsWith("# Fight simulation: Björn Mountainfell, The amethyst Dragon Slayer, The fishman monk vs Aboleth\n\n" +
                           "**The party wins 85.4%** of 2,000 fights (95% CI 83.78–86.88%).\n" +
-                          "Party defeated (every member at 0 HP) 14.6% (13.12–16.22%) · draw at round 20 0% (0–0.19%) · a party member dies 1.5% (1.05–2.13%) · " +
-                          "a party member is left dying 47.65% (45.47–49.84%).\n", text, StringComparison.Ordinal);
+                          "A party member dies or is left dying: 48.05% (45.87–50.24%) · dies 1.5% (1.05–2.13%) · left dying 47.65% (45.47–49.84%).\n", text, StringComparison.Ordinal);
+        Assert.Contains("\nParty defeated (every PC at 0 HP: a TPK unless the enemies leave) 14.6% (13.12–16.22%) · draw at round 20 0% (0–0.19%).\n", text, StringComparison.Ordinal);
         Assert.Contains("Rounds: mean 3.55 (95% CI 3.52–3.59), median 3, 90th percentile 5.\n", text, StringComparison.Ordinal);
         Assert.Contains("| Björn Mountainfell | party | archetype barbarian (level 8, 2024) | 15 | 85.0 |", text, StringComparison.Ordinal);
         Assert.Contains("| The amethyst Dragon Slayer | party | build \"Amethyst Dragon Slayer L8 (fixture)\" (level 8, 2024) | 16 | 68.0 |", text, StringComparison.Ordinal);
@@ -663,8 +663,7 @@ public sealed class ScenarioCombatOnePieceTests(ScenarioCombatOnePiecePlay play)
         var report = play.LairSimulation[at..];
         Assert.StartsWith("# Fight simulation: Björn Mountainfell, The amethyst Dragon Slayer, The fishman monk vs Aboleth\n\n" +
                           "**The party wins 85.4%** of 2,000 fights (95% CI 83.78–86.88%).\n" +
-                          "Party defeated (every member at 0 HP) 14.6% (13.12–16.22%) · draw at round 20 0% (0–0.19%) · a party member dies 1.5% (1.05–2.13%) · " +
-                          "a party member is left dying 47.7% (45.52–49.89%).\n", report, StringComparison.Ordinal);
+                          "A party member dies or is left dying: 48.1% (45.92–50.29%) · dies 1.5% (1.05–2.13%) · left dying 47.7% (45.52–49.89%).\n", report, StringComparison.Ordinal);
         Assert.Contains("- In a lair: legendary action and Legendary Resistance counts are the in-lair ones where the stat block has them; lair actions themselves " +
                         "are never simulated.\n", report, StringComparison.Ordinal);
     }

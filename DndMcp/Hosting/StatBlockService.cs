@@ -81,6 +81,17 @@ public sealed class StatBlockService
     }
 
     /// <summary>
+    /// The singular a plural monster name stands for, or null (<see cref="SrdMonsterLookup.Singular"/>): "ogres" is read as
+    /// one Ogre by the lookup, and the caller says so (review P5.1). Waits for the rules index like
+    /// <see cref="ResolveAsync(string, string, IProgress{ProgressNotificationValue}?, CancellationToken, MonsterLookupWording?)"/>.
+    /// </summary>
+    public Task<string?> SingularAsync(string name, IProgress<ProgressNotificationValue>? progress, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return _indexService.QueryAsync(index => SrdMonsterLookup.Singular(index, name), progress, cancellationToken);
+    }
+
+    /// <summary>
     /// The stat block of an index document, cached by ref: <c>rules_get</c>'s <c>combatant</c> format, which has already
     /// found the document. Spells are read through <paramref name="lookup"/>.
     /// </summary>
@@ -111,7 +122,7 @@ public sealed class StatBlockService
             edition => $"in this {edition} {occasion}",
             $"Give a monster's ref (e.g. \"2024/monster/ogre\") or its name. {advice}",
             advice,
-            _ => advice);
+            (_, _) => advice);
     }
 
     private IReadOnlyList<ResolvedStatBlock> Resolve(IReadOnlyList<StatBlockRequest> requests, SrdIndex index)

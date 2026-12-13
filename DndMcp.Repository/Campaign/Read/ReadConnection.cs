@@ -18,9 +18,11 @@ namespace DndMcp.Repository.Campaign.Read;
 /// </summary>
 internal static class ReadConnection
 {
-    /// <summary>The refusal when there is no campaigns.db to read.</summary>
-    public const string NoDatabase =
-        "There is no campaigns.db, so there are no campaigns to read. Create one with campaign {\"action\": \"create\"}.";
+    /// <summary>
+    /// The refusal when there is no campaigns.db to read: no file means no campaigns, so it is the answer every call gives
+    /// then (<see cref="NoCampaigns.Message"/>), which also says what needs no campaign.
+    /// </summary>
+    public const string NoDatabase = NoCampaigns.Message;
 
     /// <exception cref="DndInputException">There is no campaigns.db (<see cref="NoDatabase"/>).</exception>
     /// <exception cref="CampaignStoreUnavailableException">The file exists but cannot be used (see <see cref="CampaignDatabase.EnsureReady"/>).</exception>

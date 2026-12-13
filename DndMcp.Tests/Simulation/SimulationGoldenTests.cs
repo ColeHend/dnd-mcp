@@ -23,16 +23,23 @@ namespace DndMcp.Tests.Simulation;
 /// </summary>
 public sealed class SimulationGoldenTests
 {
-    /// <summary>The hashes taken on the stage-1 base (before seeding), per scenario.</summary>
+    /// <summary>
+    /// The hashes taken on the stage-1 base (before seeding), per scenario. Re-taken in Stage 1 (0.7.1, 1.4) for text only:
+    /// the reports' assumption lines and one policy meaning were worded shorter to pay for the header's new lines; with
+    /// Assumptions and Policies blanked, every scenario's serialized reports hashed the same before and after. srd-2014 and
+    /// srd-2024 also moved for lane M's monster fixes (1.10), which remove stat-block warnings the reports carry: the
+    /// merged reports equal the base's but for lane M's Warnings and lane S's Assumptions and Policies (checked report by
+    /// report at the Stage 1 merge; empty InputNotes are left out of the JSON).
+    /// </summary>
     private static readonly Dictionary<string, string> Golden = new(StringComparer.Ordinal)
     {
-        ["skirmish"] = "B05A9EA33139665BB4A0BC9785824398D6D366EDCD8067E55BB3E57B981F7F03",
-        ["dragon"] = "82D026DD2BD4C78903B2BA3E058BCB657F117C256C4C2CDA84201F99C6CBB222",
-        ["compare"] = "AD23DB29351CE01AEDDA48BB053C800F79244F5EE7E838A5A34F091C2FBA423F",
-        ["surprise-precision"] = "9A0A884400D11AEEF490BF24B5F0E2493D3ECD5697EEB16CCAF7F7A90E5D48EE",
-        ["archetypes"] = "7D52307A4EF40C2823CCE70314D0C542BEFB099D2867B85336B0270FCEE41641",
-        ["srd-2014"] = "88F0CFD39AA344F2927374AF13E938FF95E6326905B9B3EE2AB185376B77C401",
-        ["srd-2024"] = "70F26065E8154F7ABAE15516F3F4BBF7BAB1AF1A912125557BDCF3A7AA9EA32F",
+        ["skirmish"] = "AB74CCCAD22EA45BDE638EEC9C45E50D7339130C39866192CA732231534AC0CE",
+        ["dragon"] = "9AA9521D7B7B92E1A6B5142FC55C0CCB043B6E3294779E2AC0AFD62921984A51",
+        ["compare"] = "A8AE39F4F1549A7C0AC135E178BA33E89640860E23B5E9D5B29E9A67B3D96CEA",
+        ["surprise-precision"] = "AB3ED39DACB12AF82FBC77B1CB95E1F3D72C89184F66600927573DFC37FDF98B",
+        ["archetypes"] = "E7FCEC7AE688AD5D67B944B933F48353D20F6535FCE8B0E1DFC22C289D7B7ABC",
+        ["srd-2014"] = "BDD89763CC9FDED4E36762B04BE565BCF734A21B425D4C7C0874235BEF2A1934",
+        ["srd-2024"] = "E596DCCC5760687557F4DF8F05887F461B5D5DF417F9B3DB754091E2944C713D",
     };
 
     public static IEnumerable<object[]> Scenarios() => Golden.Keys.Select(k => new object[] { k });

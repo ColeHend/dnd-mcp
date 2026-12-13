@@ -42,7 +42,8 @@ internal sealed partial class MonsterReading
         ["Prowl"] = "movement and hiding",
         ["Shadow Stealth"] = "hiding",
         ["Ignited Illumination"] = "light",
-        ["Reel"] = "pulling a creature (no grid)",
+        ["Reel"] = "pulling a creature; there is no grid",
+        ["Whirlwind of Sand"] = "moving as a whirlwind and changing back in one step; there is no grid",
     };
 
     private void ReadActionList(IReadOnlyList<RecordAction> list, string slot, List<StatBlockAction> into)

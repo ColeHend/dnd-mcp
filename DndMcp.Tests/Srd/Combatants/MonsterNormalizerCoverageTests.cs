@@ -42,14 +42,14 @@ public sealed partial class MonsterNormalizerCoverageTests
     /// warnings file the normalizer produces (every warning names its monster, where and why) before updating a number.
     /// </summary>
     [Theory]
-    [InlineData("2014", StatBlockValues.WarningCodes.NotModelled, 215)]
+    [InlineData("2014", StatBlockValues.WarningCodes.NotModelled, 211)]
     [InlineData("2014", StatBlockValues.WarningCodes.Approximated, 96)]
-    [InlineData("2014", StatBlockValues.WarningCodes.UnresolvedReference, 3)]
+    [InlineData("2014", StatBlockValues.WarningCodes.UnresolvedReference, 0)]
     [InlineData("2014", StatBlockValues.WarningCodes.DataConflict, 0)]
     [InlineData("2014", StatBlockValues.WarningCodes.Unparsed, 0)]
-    [InlineData("2024", StatBlockValues.WarningCodes.NotModelled, 191)]
+    [InlineData("2024", StatBlockValues.WarningCodes.NotModelled, 180)]
     [InlineData("2024", StatBlockValues.WarningCodes.Approximated, 116)]
-    [InlineData("2024", StatBlockValues.WarningCodes.UnresolvedReference, 2)]
+    [InlineData("2024", StatBlockValues.WarningCodes.UnresolvedReference, 0)]
     [InlineData("2024", StatBlockValues.WarningCodes.DataConflict, 0)]
     [InlineData("2024", StatBlockValues.WarningCodes.Unparsed, 0)]
     public void Warnings_ByEditionAndCode_ArePinned(string edition, string code, int expected)
@@ -267,6 +267,20 @@ public sealed partial class MonsterNormalizerCoverageTests
         edit(record);
         var document = new SrdDocument { Edition = monster.Edition, Kind = monster.Kind, Slug = monster.Slug, Name = monster.Name, Json = record.ToJsonString() };
         return CorrectedSrd.Shipped.Normalizer.Normalize(document, CorrectedSrd.Shipped);
+    }
+
+    /// <summary>
+    /// A form's step naming an attack only a sibling form has is a note (the vampire's bat form and its "Vampire Form
+    /// Only" Unarmed Strike), but a name no form has is still a dangling reference and warns: the sibling rule must not
+    /// hide the next data error. (No vendored block has one any more: the bat form's legendary step is given "claw".)
+    /// </summary>
+    [Fact]
+    public void Legendary_ReferenceNoFormHas_StillWarnsAsUnresolved()
+    {
+        var block = NormalizeEdited(SrdEdition.Edition2014, "vampire-bat", r =>
+            r["legendary_actions"]!.AsArray().Single(a => (string?)a!["name"] == "Unarmed Strike")!["desc"] = "The vampire makes one claw attack.");
+
+        Assert.Contains(block.Warnings, w => w.Code == StatBlockValues.WarningCodes.UnresolvedReference && w.Where == "legendary action Unarmed Strike" && w.Message.Contains("\"claw\"", StringComparison.Ordinal));
     }
 
     private static JsonNode Hellfire(JsonNode pitFiend) => pitFiend["actions"]!.AsArray().Single(a => (string?)a!["name"] == "Hellfire Spellcasting")!;

@@ -52,6 +52,39 @@ public sealed class RulesGetCombatantTests : IClassFixture<McpServerHarness>
     }
 
     [Fact]
+    public async Task CombatantFormat_StepsAndTraitsWithNoEffect_PointWhereTheReasonIs()
+    {
+        // Review sim.6: a step whose reason is a note (a form's legendary step it cannot use, a move with no grid) said "see the
+        // warnings", where nothing named it; a trait with no combat effect gave the fixed grid-and-senses sentence even when
+        // the normalizer's note says why (Misty Escape leaves the fight at 0 HP).
+        var bat = await Combatant("""{"ref": "2014/monster/vampire-bat", "format": "combatant"}""");
+        var mummy = await Combatant("""{"ref": "2014/monster/mummy-lord", "format": "combatant"}""");
+
+        Assert.Contains("- **Unarmed Strike** (costs 1) — not simulated (see the notes).", bat, StringComparison.Ordinal);
+        Assert.Contains("- **Move** (costs 1) — not simulated (see the notes).", bat, StringComparison.Ordinal);
+        Assert.Contains("- **Children of the Night** (1/day) — not simulated (see the warnings).", bat, StringComparison.Ordinal);
+        Assert.Contains("- **Misty Escape** (no combat effect): no effect in a simulated fight (at 0 hit points it leaves the fight as mist, as a downed " +
+                        "monster would; it is not destroyed).", bat, StringComparison.Ordinal);
+        Assert.Contains("- **Whirlwind of Sand** (costs 2) — not simulated (see the notes).", mummy, StringComparison.Ordinal);
+        Assert.Contains("- **Channel Negative Energy** (costs 2) — not simulated (see the warnings).", mummy, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CombatantFormat_NoEffectReasons_AreNotNestedInParentheses()
+    {
+        // Review n4: a reason that carried its own "(no grid)" or "(no light model)" was printed inside the note's parentheses,
+        // "(sunlight (no light model))".
+        var kobold = await Combatant("""{"ref": "2014/monster/kobold", "format": "combatant"}""");
+        var mummy = await Combatant("""{"ref": "2014/monster/mummy-lord", "format": "combatant"}""");
+
+        Assert.Contains("- **Sunlight Sensitivity** (no combat effect): no effect in a simulated fight (sunlight; there is no light model).", kobold, StringComparison.Ordinal);
+        Assert.Contains("- Trait Sunlight Sensitivity: no combat effect in the simulator (sunlight; there is no light model).", kobold, StringComparison.Ordinal);
+        Assert.Contains("- Legendary action Whirlwind of Sand: no combat effect in the simulator (moving as a whirlwind and changing back in one step; there is no grid).",
+            mummy, StringComparison.Ordinal);
+        Assert.DoesNotContain("))", kobold + mummy, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task CombatantFormat_AdultRedDragon2014_ShowsBreathRoutineLegendaryActionsAndResistance()
     {
         var text = await Combatant("""{"ref": "2014/monster/adult-red-dragon", "format": "combatant"}""");

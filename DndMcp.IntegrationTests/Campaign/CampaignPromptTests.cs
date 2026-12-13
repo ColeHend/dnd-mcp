@@ -455,7 +455,8 @@ public sealed partial class CampaignPromptTests : IClassFixture<McpServerHarness
             var error = await Assert.ThrowsAsync<McpProtocolException>(() => server.Client.GetPromptAsync("session_prep").AsTask());
 
             Assert.Equal("Request failed (remote): There are no campaigns yet. Create one with campaign {\"action\": \"create\", \"name\": \"…\", " +
-                         "\"role\": \"player\" or \"dm\", \"ruleset\": \"2024\"}.", error.Message);
+                         "\"role\": \"player\" or \"dm\", \"ruleset\": \"2024\"}. " +
+                         "Fight odds, encounter difficulty and DPR need no campaign: e.g. balance_simulate with {\"archetype\": \"fighter\", \"level\": 5} entries.", error.Message);
             Assert.False(File.Exists(Path.Combine(server.DataDirectory, "campaigns.db")), "A refused prompt must not create campaigns.db.");
         });
     }

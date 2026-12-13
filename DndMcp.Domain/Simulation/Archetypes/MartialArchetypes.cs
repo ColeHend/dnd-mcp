@@ -356,8 +356,8 @@ internal static class MartialArchetypes
             Attacks = attacks,
             Modifiers = modifiers,
             Routine = e2024
-                ? "shortsword (Vex) and scimitar (Nick) in the Attack action, Sneak Attack 1d6 per two levels, Steady Aim from 3"
-                : "shortsword and offhand shortsword (Bonus Action), Sneak Attack 1d6 per two levels",
+                ? "shortsword (Vex) and scimitar (Nick) in the Attack action, Sneak Attack 1d6 per two levels (an ally always beside the target), Steady Aim from 3"
+                : "shortsword and offhand shortsword (Bonus Action), Sneak Attack 1d6 per two levels (an ally always beside the target)",
             Notes =
             [
                 "Sneak Attack: on the first hit each turn, assuming an ally is always beside the target.",

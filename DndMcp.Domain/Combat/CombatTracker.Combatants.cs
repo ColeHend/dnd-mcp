@@ -142,6 +142,7 @@ public static partial class CombatTracker
         Range($"{where} ac", entry.Ac, 0, 50);
         Range($"{where} init_bonus", entry.InitBonus, SimulationLimits.MinInitiativeBonus, SimulationLimits.MaxInitiativeBonus);
         var sheetSeeded = entry.EntityId is not null && entry.Sheet is not null && entry.Monster is null;
+        ValidateCustom(entry, where, sheetSeeded);
         if (entry.Hp is { } hp)
         {
             if (sheetSeeded)
@@ -231,7 +232,7 @@ public static partial class CombatTracker
             else
             {
                 var hp = entry.Hp is { Kind: CombatValues.HpChoices.Number } given ? given.Value : null;
-                c = CombatantFactory.Custom(id, item.Name, hp, entry.Ac, entry.InitBonus ?? 0, item.OrderKey);
+                c = WithCustom(CombatantFactory.Custom(id, item.Name, hp, entry.Ac, entry.InitBonus ?? 0, item.OrderKey), entry, $"combatants item {N(item.Entry + 1)}");
             }
 
             var pc = sheetSeeded || string.Equals(entry.EntitySubtype, "pc", StringComparison.OrdinalIgnoreCase);
@@ -319,6 +320,7 @@ public static partial class CombatTracker
             parts.Add("from its sheet");
         }
 
+        parts.AddRange(CustomParts(c));
         return $"{c.Name} ({c.Side}): {string.Join(", ", parts)}.";
     }
 
@@ -356,6 +358,8 @@ public static partial class CombatTracker
             {
                 throw new DndInputException($"{where}: {c.Name} has no hit point maximum; give hp ≥ 1 or leave it.");
             }
+
+            ValidateCustom(entry, c, where);
         });
 
         var w = new CombatWork(state);
@@ -388,6 +392,7 @@ public static partial class CombatTracker
             AddUpdated(updated, "death_saves", c.MakesDeathSaves, changed.MakesDeathSaves);
             AddUpdated(updated, "max_hp_reduction", c.MaxHpReduction, changed.MaxHpReduction);
             w.Put(changed);
+            SetCustom(w, c.Id, entry, where, updated);
             if (entry.Hidden == false && c.Hidden)
             {
                 w.Notes.Add($"{c.Name} is revealed (no longer hidden).");
@@ -443,6 +448,7 @@ public static partial class CombatTracker
         Field("side", before.Side);
         Field("hidden", before.Hidden ? "true" : "false");
         Field("death_saves", before.MakesDeathSaves ? "true" : "false");
+        parts.AddRange(CustomChanges(before, updated));
         return string.Join(", ", parts);
 
         // The values were stored by AddUpdated (ints, nullable ints, bools, a string): read back through their JSON text.

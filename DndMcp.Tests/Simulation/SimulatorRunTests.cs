@@ -179,6 +179,12 @@ public sealed class SimulatorRunTests
             $"left dying {compare.BaselineAnyDying.Count} without, {compare.VariantAnyDying.Count} with");
         Assert.Equal(compare.VariantAnyDying.Estimate - compare.BaselineAnyDying.Estimate, compare.AnyDyingDifference.Mean, 9);
         Assert.True(compare.AnyDyingDifference.High < 0, $"Δ {compare.AnyDyingDifference.Mean} [{compare.AnyDyingDifference.Low}, {compare.AnyDyingDifference.High}]");
+
+        // Review pins.4: the table's lead death row is the headline's figure, dead or dying, paired the same way.
+        Assert.Equal(report.AnyPartyDeadOrDying, compare.BaselineAnyDeadOrDying);
+        Assert.InRange(compare.VariantAnyDeadOrDying.Count, Math.Max(compare.VariantAnyDeath.Count, compare.VariantAnyDying.Count),
+            compare.VariantAnyDeath.Count + compare.VariantAnyDying.Count);
+        Assert.Equal(compare.VariantAnyDeadOrDying.Estimate - compare.BaselineAnyDeadOrDying.Estimate, compare.AnyDeadOrDyingDifference.Mean, 9);
     }
 
     [Fact]

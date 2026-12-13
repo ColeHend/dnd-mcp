@@ -26,6 +26,10 @@ namespace DndMcp.IntegrationTests;
 /// and each action uses a few: a model fills the rest with null. Their rows run against <see cref="OneCampaignServer"/>, whose campaign lets every
 /// tool get past campaign resolution to the argument handling under test.
 /// </para>
+/// <para>
+/// The shape repairs (simulator plan 1.12, ShapeRepairTests) rewrite a call before the guard and the binder read it: each
+/// repaired call here must give exactly the plain call's result, with only the "Read as:" lines after it.
+/// </para>
 /// </summary>
 public sealed class ArgumentBindingAgreementTests : IClassFixture<TestOnlyToolsServer>, IClassFixture<OneCampaignServer>
 {
@@ -170,7 +174,9 @@ public sealed class ArgumentBindingAgreementTests : IClassFixture<TestOnlyToolsS
     }
 
     // The decoded string, so a test name never carries a raw control character (a NUL breaks TRX output).
-    private static string JsonString(string json) => JsonDocument.Parse(json).RootElement.GetString()!;
+    // The string as a refusal quotes it: a control character is written as its escape (host.5), so "2.5\u0000" shows the
+    // NUL that makes it no number instead of hiding it.
+    private static string JsonString(string json) => JsonDocument.Parse(json).RootElement.GetString()!.Replace("\0", "\\u0000", StringComparison.Ordinal);
 
     private const string EchoShapePrefix = "An error occurred invoking 'echo_shape': Invalid arguments: ";
 
@@ -424,4 +430,89 @@ public sealed class ArgumentBindingAgreementTests : IClassFixture<TestOnlyToolsS
         Assert.Equal(plain, other);
         Assert.Contains("party \"campaign\": the surface campaign's party levels come from the sheets", plain, StringComparison.Ordinal);
     }
+
+    [Theory]
+    // Simulator plan 1.12: the shape repairs. Each repaired call must bind to exactly what the plain call binds to, or a
+    // repair would change the meaning while saying it did not. Lane B's probes with their exact arguments: a JSON string
+    // where an array or object goes, top level (B·J1–J5, enemies and compare published untyped) and inside an entry (B·B6);
+    // one object where a list goes (B·A23, A24); a boolean as a string (B·O20).
+    [InlineData("balance_simulate",
+        """{"party": "[{\"archetype\": \"fighter\", \"level\": 5, \"count\": 2}]", "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1}""",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1}""",
+        "Read as: argument 'party' was a JSON string; read it as the array it holds.")] // B·J1
+    [InlineData("balance_simulate",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": "[{\"monster\": \"ogre\", \"count\": 1}]", "iterations": 500, "seed": 1}""",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1}""",
+        "Read as: argument 'enemies' was a JSON string; read it as the array it holds.")] // B·J2
+    [InlineData("balance_simulate",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1, "policies": "{\"enemies\":\"focus_fire\"}"}""",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1, "policies": {"enemies":"focus_fire"}}""",
+        "Read as: argument 'policies' was a JSON string; read it as the object it holds.")] // B·J3
+    [InlineData("balance_simulate",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1, "compare": "{\"member\":1,\"feature\":{\"name\":\"X\",\"modifiers\":[{\"kind\":\"extra_damage\",\"name\":\"Hex\",\"dice\":\"1d6\",\"type\":\"necrotic\"}]}}"}""",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1, "compare": {"member":1,"feature":{"name":"X","modifiers":[{"kind":"extra_damage","name":"Hex","dice":"1d6","type":"necrotic"}]}}}""",
+        "Read as: argument 'compare' was a JSON string; read it as the object it holds.")] // B·J4
+    [InlineData("balance_simulate",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1, "rulings": "{\"hew_gets_pb\":true}"}""",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1, "rulings": {"hew_gets_pb":true}}""",
+        "Read as: argument 'rulings' was a JSON string; read it as the object it holds.")] // B·J5
+    [InlineData("balance_simulate",
+        """{"party": [{"build": "{\"name\": \"x\", \"level\": 5, \"abilities\": {\"str\": 16}, \"attacks\": [{\"name\": \"Sword\", \"damage\": \"1d8\", \"damage_type\": \"slashing\", \"properties\": [\"melee\"]}]}", "hp": 40, "ac": 15}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1}""",
+        """{"party": [{"build": {"name": "x", "level": 5, "abilities": {"str": 16}, "attacks": [{"name": "Sword", "damage": "1d8", "damage_type": "slashing", "properties": ["melee"]}]}, "hp": 40, "ac": 15}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1}""",
+        "Read as: argument 'party' item 1 field 'build' was a JSON string; read it as the object it holds.")] // B·B6
+    [InlineData("balance_simulate",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": {"monster": "ogre", "count": 2}, "iterations": 500, "seed": 1}""",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 2}], "iterations": 500, "seed": 1}""",
+        "Read as: argument 'enemies' was one object, not a list; read it as a list of that one object.")] // B·A23
+    [InlineData("balance_simulate",
+        """{"party": {"archetype": "fighter", "level": 5}, "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1}""",
+        """{"party": [{"archetype": "fighter", "level": 5}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1}""",
+        "Read as: argument 'party' was one object, not a list; read it as a list of that one object.")] // B·A24
+    [InlineData("balance_simulate",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1, "policies": {"finish_downed": "true"}}""",
+        """{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1, "policies": {"finish_downed": true}}""",
+        "Read as: argument 'policies' field 'finish_downed' was the string \"true\"; read it as the boolean true.")] // B·O20
+    // The same layer under every tool: a typed array of strings, an array of objects, a CheckedAs list (encounter_difficulty's
+    // party, int[] or the word "campaign"), and a SameShapeAs object (echo_shape's copy, as balance_compare's variant).
+    [InlineData("rules_search", """{"query":"fire","kinds":"[\"spell\"]"}""", """{"query":"fire","kinds":["spell"]}""",
+        "Read as: argument 'kinds' was a JSON string; read it as the array it holds.")]
+    [InlineData("encounter_difficulty", """{"party":"[5,5]","monsters":[{"name":"Ogre"}]}""", """{"party":[5,5],"monsters":[{"name":"Ogre"}]}""",
+        "Read as: argument 'party' was a JSON string; read it as the array it holds.")]
+    [InlineData("encounter_difficulty", """{"party":[5,5],"monsters":{"name":"Ogre","count":2}}""", """{"party":[5,5],"monsters":[{"name":"Ogre","count":2}]}""",
+        "Read as: argument 'monsters' was one object, not a list; read it as a list of that one object.")]
+    [InlineData("echo_shape", """{"shape":"{\"name\":\"a\"}","copy":"{\"name\":\"b\"}"}""", """{"shape":{"name":"a"},"copy":{"name":"b"}}""",
+        "Read as: argument 'shape' was a JSON string; read it as the object it holds.\nRead as: argument 'copy' was a JSON string; read it as the object it holds.")]
+    [InlineData("echo_shape", """{"shape":{"name":"a"},"more":{"name":"b"}}""", """{"shape":{"name":"a"},"more":[{"name":"b"}]}""",
+        "Read as: argument 'more' was one object, not a list; read it as a list of that one object.")]
+    public async Task CallTool_ShapeRepairedCall_BindsAsThePlainCallAndSaysHowItWasRead(string tool, string repaired, string plain, string readAs)
+    {
+        var expected = _server.SuccessText(await _server.CallToolJsonAsync(tool, plain));
+
+        var text = _server.SuccessText(await _server.CallToolJsonAsync(tool, repaired));
+
+        Assert.Equal(WithReadAs(expected, readAs), text);
+    }
+
+    [Theory]
+    // Inside a campaign tool's typed op list and for a boolean argument: the dry run shows the op it would write.
+    [InlineData("campaign_write",
+        """{"ops":"[{\"op\":\"upsert\",\"kind\":\"location\",\"name\":\"Sky Fair\"}]","dry_run":"TRUE"}""",
+        """{"ops":[{"op":"upsert","kind":"location","name":"Sky Fair"}],"dry_run":true}""",
+        "Read as: argument 'ops' was a JSON string; read it as the array it holds.\nRead as: argument 'dry_run' was the string \"TRUE\"; read it as the boolean true.")]
+    [InlineData("campaign_write",
+        """{"ops":{"op":"upsert","kind":"location","name":"Sky Fair"},"dry_run":true}""",
+        """{"ops":[{"op":"upsert","kind":"location","name":"Sky Fair"}],"dry_run":true}""",
+        "Read as: argument 'ops' was one object, not a list; read it as a list of that one object.")]
+    public async Task CallTool_CampaignToolShapeRepairedCall_BindsAsThePlainCall(string tool, string repaired, string plain, string readAs)
+    {
+        var expected = _campaign.SuccessText(await _campaign.CallToolJsonAsync(tool, plain));
+
+        var text = _campaign.SuccessText(await _campaign.CallToolJsonAsync(tool, repaired));
+
+        Assert.Equal(WithReadAs(expected, readAs), text);
+    }
+
+    // The plain call's text with the repair lines after it, one blank line between, as the call-tool filter appends them.
+    private static string WithReadAs(string text, string readAs) =>
+        text.TrimEnd('\n') + "\n\n" + readAs + (text.EndsWith('\n') ? "\n" : string.Empty);
 }

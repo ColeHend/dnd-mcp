@@ -109,13 +109,18 @@ internal static partial class ToolArgumentGuard
         if (arguments is not null)
         {
             var parameterTypes = ParameterTypesBySchemaName(method);
+            var listed = false;
 
             foreach (var (name, value) in arguments)
             {
                 if (!properties.TryGetProperty(name, out var property))
                 {
                     // Truncated: the name is the model's text, and a pasted page as a key must not come back whole.
-                    problems.Add($"unknown argument '{Truncate(name)}'");
+                    if (UnknownArgument(toolName, name, inputSchema, properties, arguments.Keys, ref listed) is { } unknown)
+                    {
+                        problems.Add(unknown);
+                    }
+
                     continue;
                 }
 
@@ -180,9 +185,60 @@ internal static partial class ToolArgumentGuard
 
         if (problems.Count > 0)
         {
-            throw new McpException(
-                $"Invalid arguments: {string.Join("; ", problems)}. {toolName} accepts: {DescribeParameters(inputSchema, properties, UntypedSchemas(properties, sameShapes, checkedAs), checkedAs)}.");
+            throw new McpException(WithoutParameterList.Contains(toolName)
+                ? $"Invalid arguments: {string.Join("; ", problems)}."
+                : $"Invalid arguments: {string.Join("; ", problems)}. {toolName} accepts: {DescribeParameters(inputSchema, properties, UntypedSchemas(properties, sameShapes, checkedAs), checkedAs)}.");
         }
+    }
+
+    /// <summary>
+    /// Tools whose guard refusals end at the problems, without the list of every parameter (simulator plan 1.9).
+    /// <c>balance_simulate</c> has 16 parameters, and its list (about 600 characters, typed as "array of object" and
+    /// "string") repeated what its description says better, after the one line that named the fix; small models
+    /// re-read the list and changed arguments that were right. Its problems name the field and a suggestion, and an
+    /// unknown argument with no suggestion names the arguments instead (<see cref="UnknownArgument"/>). Every other tool
+    /// keeps the list: the campaign tools' tests pin it as the way a model learns a parameter's type.
+    /// </summary>
+    private static readonly HashSet<string> WithoutParameterList = new(StringComparer.Ordinal) { "balance_simulate" };
+
+    /// <summary>
+    /// "unknown argument 'monsters' (did you mean 'enemies'?)", or with no suggestion the bare problem, which the parameter
+    /// list after it explains; for a tool without that list (<see cref="WithoutParameterList"/>) the argument names, once
+    /// for every unknown argument with no suggestion ("unknown arguments 'a', 'b' (arguments: …)"), so two slips do not
+    /// print the list twice. A field of a required object argument sent at the top level ("level" beside no "build") says
+    /// where it goes: the fix is to wrap the object, and the nearest argument name ("levels") would send the model the wrong
+    /// way. Null for an unknown argument already named in that one list.
+    /// </summary>
+    private static string? UnknownArgument(
+        string toolName, string name, JsonElement inputSchema, JsonElement properties, ICollection<string> sent, ref bool listed)
+    {
+        var names = properties.EnumerateObject().Select(p => p.Name).ToList();
+        if (RequiredObjectHolding(inputSchema, properties, name) is { } holder)
+        {
+            return $"unknown argument '{Truncate(name)}' (it is a field of '{holder}'; send it inside {holder})";
+        }
+
+        if (Hint(name, names, [.. sent]) is { } hint)
+        {
+            return $"unknown argument '{Truncate(name)}' {hint}";
+        }
+
+        if (!WithoutParameterList.Contains(toolName))
+        {
+            return $"unknown argument '{Truncate(name)}'";
+        }
+
+        if (listed)
+        {
+            return null;
+        }
+
+        listed = true;
+        var unlisted = sent
+            .Where(k => !properties.TryGetProperty(k, out _) && RequiredObjectHolding(inputSchema, properties, k) is null && Hint(k, names, [.. sent]) is null)
+            .Select(k => $"'{Truncate(k)}'")
+            .ToList();
+        return $"unknown argument{(unlisted.Count == 1 ? string.Empty : "s")} {string.Join(", ", unlisted)} (arguments: {string.Join(", ", names)})";
     }
 
     /// <summary>
@@ -272,16 +328,52 @@ internal static partial class ToolArgumentGuard
     {
         if (!schema.TryGetProperty("properties", out var properties) || properties.ValueKind != JsonValueKind.Object)
         {
+            // A dictionary (combat's uses, balance_simulate's uses_left: {"Stay Up, Soldier!": 2}) has keys the caller
+            // chooses, so a key is never an unknown field; only its values are checked, against additionalProperties.
+            // Without this, {"Roost": "two"} reached the binder and read "could not be read as the tool expects", which
+            // does not say that a count is wanted (Stage 1, lane K's note).
+            if (schema.TryGetProperty("additionalProperties", out var values) && values.ValueKind == JsonValueKind.Object)
+            {
+                var valueType = DictionaryValueType(clrType);
+                foreach (var entry in value.EnumerateObject())
+                {
+                    foreach (var problem in ValueProblems($"{label} field '{Truncate(entry.Name)}'", values, entry.Value, valueType))
+                    {
+                        yield return problem;
+                    }
+                }
+            }
+
             yield break;
         }
 
         var fieldTypes = JsonPropertyTypes(clrType);
+        var known = properties.EnumerateObject().Select(p => p.Name).ToList();
+        var present = value.EnumerateObject().Select(p => p.Name).ToList();
+
+        // The entry of an enemies list leads with monster where 'type' could mean archetype or monster (Hint).
+        var monsterFirst = label.StartsWith("argument 'enemies' item ", StringComparison.Ordinal) && !label.Contains(" field ", StringComparison.Ordinal);
+        var hints = present.Where(f => !properties.TryGetProperty(f, out _)).Distinct(StringComparer.Ordinal)
+            .ToDictionary(f => f, f => Hint(f, known, present, monsterFirst), StringComparer.Ordinal);
+        var listed = false;
         foreach (var (field, fieldValue) in value.EnumerateObject().Select(p => (p.Name, p.Value)))
         {
             if (!properties.TryGetProperty(field, out var fieldSchema))
             {
-                var known = string.Join(", ", properties.EnumerateObject().Select(p => p.Name));
-                yield return $"{label} has unknown field '{Truncate(field)}' (fields: {known})";
+                // A suggestion alone when there is one (simulator plan 1.5): with the whole list beside it, a small model
+                // weighed every field again rather than taking the one named. The fields with none share one list, at the
+                // first of them: a list per field printed the same 40 names again for each (ux.10).
+                if (hints[field] is { } hint)
+                {
+                    yield return $"{label} has unknown field '{Truncate(field)}' {hint}";
+                }
+                else if (!listed)
+                {
+                    listed = true;
+                    var unlisted = hints.Where(h => h.Value is null).Select(h => $"'{Truncate(h.Key)}'").ToList();
+                    yield return $"{label} has unknown field{(unlisted.Count == 1 ? string.Empty : "s")} {string.Join(", ", unlisted)} (fields: {string.Join(", ", known)})";
+                }
+
                 continue;
             }
 
@@ -463,6 +555,16 @@ internal static partial class ToolArgumentGuard
             : null;
     }
 
+    // Dictionary<string, int> → int, for the range check of each value; anything else → null (no range check).
+    private static Type? DictionaryValueType(Type? type)
+    {
+        var underlying = type is null ? null : Nullable.GetUnderlyingType(type) ?? type;
+        return underlying?.GetInterfaces().Append(underlying)
+            .FirstOrDefault(i => i.IsGenericType &&
+                (i.GetGenericTypeDefinition() == typeof(IDictionary<,>) || i.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>)))
+            ?.GetGenericArguments()[1];
+    }
+
     private static Type? ElementType(Type? type)
     {
         if (type is null || type == typeof(string))
@@ -635,6 +737,18 @@ internal static partial class ToolArgumentGuard
         return attributes;
     }
 
+    // The one required object argument whose schema lists the field, or null.
+    private static string? RequiredObjectHolding(JsonElement inputSchema, JsonElement properties, string field)
+    {
+        var holders = properties.EnumerateObject()
+            .Where(p => IsRequired(inputSchema, p.Name) && AllowedTypes(p.Value).Contains("object") &&
+                        p.Value.TryGetProperty("properties", out var fields) && fields.ValueKind == JsonValueKind.Object &&
+                        fields.TryGetProperty(field, out _))
+            .Select(p => p.Name)
+            .ToList();
+        return holders.Count == 1 ? holders[0] : null;
+    }
+
     // Whether the schema lists the parameter as required.
     private static bool IsRequired(JsonElement schema, string name) =>
         schema.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.Array &&
@@ -731,8 +845,42 @@ internal static partial class ToolArgumentGuard
         return types.Count == 0 ? "any" : string.Join("|", types);
     }
 
-    private static string Truncate(string? text) =>
-        text is null ? string.Empty : text.Length <= 40 ? text : text[..40] + "…";
+    /// <summary>
+    /// The model's text as a refusal quotes it: at most 40 characters, with each control character and line separator
+    /// written as its JSON escape (<c>\n</c>, <c>\u0000</c>; host.5). A key or value holding a newline must not start a
+    /// line of its own in the refusal, and an invisible character must still be seen: "3\u0000" is why the string is no
+    /// integer.
+    /// </summary>
+    private static string Truncate(string? text)
+    {
+        if (text is null)
+        {
+            return string.Empty;
+        }
+
+        var cut = text.Length <= 40 ? text : text[..40] + "…";
+        if (!cut.Any(IsBreaking))
+        {
+            return cut;
+        }
+
+        var escaped = new StringBuilder(cut.Length + 8);
+        foreach (var c in cut)
+        {
+            escaped.Append(!IsBreaking(c) ? c.ToString() : c switch
+            {
+                '\n' => "\\n",
+                '\r' => "\\r",
+                '\t' => "\\t",
+                _ => "\\u" + ((int)c).ToString("x4", CultureInfo.InvariantCulture),
+            });
+        }
+
+        return escaped.ToString();
+
+        static bool IsBreaking(char c) =>
+            char.IsControl(c) || CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
+    }
 
     // One JsonException.Path segment: "[3]", ".count" or "['odd key']".
     [GeneratedRegex(@"\[(\d+)\]|\.([^.\[]+)|\['([^']*)'\]")]

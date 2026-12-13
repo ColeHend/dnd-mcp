@@ -39,6 +39,34 @@ public sealed class BalanceCompareToolTests : IClassFixture<McpServerHarness>
         _server = server;
     }
 
+    [Fact]
+    public async Task CallTool_ExtraAttackNamingNoAttackInAOneAttackFeature_UsesItAndSaysSo()
+    {
+        // Contract Stage 1, 1.5: the variant's feature adds an Action Surge without its attack to a one-attack build; the
+        // resolver reads it as that attack in balance_compare too, and the notes say so.
+        var text = await Success(
+            $$$"""{"baseline": {{{ScalingFighter}}}, "feature": {"name": "Action Surge", "modifiers": [{"kind": "extra_attack", "name": "Action Surge", "action": "action", "resource": {"uses": 1, "per": "short_rest"}}]}, "levels": [5]}""");
+
+        // Review F-S2: one line, naming the feature's item as the call wrote it.
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(text, "Read as: "));
+        Assert.Contains("Read as: feature modifiers item 1 (extra_attack \"Action Surge\") names no attack; used its only attack, \"Greatsword\".", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CallTool_ExtraAttackNamingNoAttackInTheBaseline_IsOneLine()
+    {
+        // Review F-S2 (contract §3.1): the baseline's repair printed again for the merged variant, as "feature baseline
+        // modifiers item 1"; one repair is one line.
+        var baseline = ScalingFighter.Replace("\"mastery\": \"graze\"}]}", "\"mastery\": \"graze\"}], \"modifiers\": [{\"kind\": \"extra_attack\", \"name\": \"Action Surge\", " +
+                                              "\"action\": \"action\", \"resource\": {\"uses\": 1, \"per\": \"short_rest\"}}]}", StringComparison.Ordinal);
+        Assert.NotEqual(ScalingFighter, baseline);
+        var text = await Success(
+            $$$"""{"baseline": {{{baseline}}}, "feature": {"name": "Hex", "modifiers": [{"kind": "extra_damage", "name": "Hex", "dice": "1d6", "type": "necrotic"}]}, "levels": [5]}""");
+
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(text, "Read as: "));
+        Assert.Contains("Read as: baseline modifiers item 1 (extra_attack \"Action Surge\") names no attack; used its only attack, \"Greatsword\".", text, StringComparison.Ordinal);
+    }
+
     private async Task<string> Success(string arguments) =>
         _server.SuccessText(await _server.CallToolJsonAsync("balance_compare", arguments));
 

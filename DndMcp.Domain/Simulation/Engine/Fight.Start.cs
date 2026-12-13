@@ -40,8 +40,12 @@ internal sealed partial class Fight
                 return;
             }
 
-            c.Hp = s.Hp;
-            c.StartHp = s.Hp;
+            if (!s.KeepsFreshHp)
+            {
+                c.Hp = s.Hp;
+                c.StartHp = s.Hp;
+            }
+
             GainTempHp(c, s.TempHp ?? c.T.TempHpAtStart);
             if (s.Down)
             {
@@ -85,9 +89,10 @@ internal sealed partial class Fight
                 }
 
                 // A concentration modifier that is up only while concentrated on (a setup, or a no-setup rider like Hex)
-                // follows the seeded concentration below; a cast save effect stays castable either way.
+                // follows the seeded concentration below; a cast save effect stays castable either way. An entry's own start
+                // names no concentration: its no-setup modifier starts up and held, as in a fresh fight (StartOfFight).
                 var number = build.ConcentrationNumber;
-                if (number > 0 && (build.Gated[number] || !IsSaveEffect(build, number)))
+                if (number > 0 && (build.Gated[number] || !IsSaveEffect(build, number)) && !(s.FromEntry && FreshConcentration(build) && !s.Down))
                 {
                     pc.Active[number] = false;
                 }
@@ -122,6 +127,10 @@ internal sealed partial class Fight
                     held.Active[concentration.Modifier] = true;
                 }
             }
+            else if (s.FromEntry && !s.Down && c.Pc is { } fresh && FreshConcentration(fresh.Build) && !fresh.Blocked[fresh.Build.ConcentrationNumber])
+            {
+                StartConcentration(c, fresh.Build.ConcentrationLabel!, fresh.Build.ConcentrationNumber, deactivates: true);
+            }
         }
         finally
         {
@@ -129,6 +138,10 @@ internal sealed partial class Fight
             _log = log;
         }
     }
+
+    /// <summary>A no-setup concentration modifier that a fresh fight starts up and held (<see cref="StartOfFight"/>): the warlock's Hex.</summary>
+    private static bool FreshConcentration(PcBuild build) =>
+        build.ConcentrationNumber > 0 && !build.Gated[build.ConcentrationNumber] && !IsSaveEffect(build, build.ConcentrationNumber);
 
     /// <summary>
     /// The second pass, once every creature's state and concentration are set: each seeded creature's exhaustion levels and

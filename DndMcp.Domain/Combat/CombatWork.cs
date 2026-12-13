@@ -80,7 +80,7 @@ internal sealed class CombatWork
     {
         if (TrackRestore && _combatants.TryGetValue(c.Id, out var old) && !_restore.ContainsKey(c.Id))
         {
-            _restore[c.Id] = new TurnRestore(old.Id, old.Conditions, old.Concentration, old.Legendary, old.ReactionUsed, old.Surprised);
+            _restore[c.Id] = new TurnRestore(old.Id, old.Conditions, old.Concentration, old.Legendary, old.ReactionUsed, old.Surprised, old.Defeated);
         }
 
         _combatants[c.Id] = c;
@@ -246,11 +246,14 @@ internal sealed class CombatWork
         Undefeat(id);
     }
 
-    /// <summary>Clears <c>defeated</c> when the creature has hit points and is conscious again (D16).</summary>
+    /// <summary>
+    /// Clears <c>defeated</c> when the creature is alive, not at 0 HP and conscious again (D16). Unknown hit points (D17)
+    /// count as not at 0: such a creature is defeated only by an Unconscious (a drop needs known hit points).
+    /// </summary>
     public void Undefeat(string id)
     {
         var c = Get(id);
-        if (c.Defeated && !c.Dead && c.Hp > 0 && !c.Has(C.Unconscious))
+        if (c.Defeated && !c.Dead && c.Hp is null or > 0 && !c.Has(C.Unconscious))
         {
             Put(c with { Defeated = false });
             Notes.Add($"{c.Name} is back in the fight (no longer defeated).");
@@ -343,8 +346,8 @@ internal sealed class CombatWork
     }
 
     /// <summary>
-    /// The combatant's damage adjustments (contract §5.1): its stat block or its sheet's defences, every active effect,
-    /// and Petrified.
+    /// The combatant's damage adjustments (contract §5.1): its stat block, its sheet's or a custom combatant's defences,
+    /// every active effect, and Petrified.
     /// </summary>
     public DamageAdjustments Adjustments(CombatantState c)
     {
@@ -356,6 +359,11 @@ internal sealed class CombatWork
         else if (c.SheetSnapshot is { } snapshot)
         {
             sets.Add(DamageAdjustments.FromSheetDefenses(snapshot.Defenses.Resist, snapshot.Defenses.Immune, snapshot.Defenses.Vulnerable));
+        }
+        else if (c.Custom is { HasDefences: true } custom)
+        {
+            // A custom combatant's own defences (K3), unqualified and from no named source, as a stat block's plain ones.
+            sets.Add(DamageAdjustments.FromTypes(custom.Resist, custom.Immune, custom.Vulnerable));
         }
 
         foreach (var condition in c.Conditions)
@@ -404,6 +412,21 @@ internal sealed class CombatWork
     // -------------------------------------------------------------------------------------------------------------------
     // Finishing
 
+    /// <summary>
+    /// Every defeated creature that is up again is no longer defeated (D16), whatever ended its Unconscious: a removal, a
+    /// duration running out at a turn or a round's end, the concentration that held it, its source leaving, a heal. One
+    /// sweep at the end of every step instead of a check at each of those paths (K1: a homebrew sleep put two enemies at
+    /// full HP to sleep; when its duration ran out they stood at 22/22 HP with no condition, still struck out as defeated,
+    /// so the "every enemy is defeated" reminder and the end's XP counted them as beaten).
+    /// </summary>
+    public void ReviveConscious()
+    {
+        foreach (var c in All.Where(c => c.Defeated && !c.Dead && c.Hp is null or > 0 && !c.Has(C.Unconscious)))
+        {
+            Undefeat(c.Id);
+        }
+    }
+
     /// <summary>The state as it is now.</summary>
     public EncounterState State() => Before with { Round = Round, TurnCombatantId = Turn, Combatants = All };
 
@@ -413,6 +436,7 @@ internal sealed class CombatWork
     /// </summary>
     public CombatStepResult Finish(bool context = true)
     {
+        ReviveConscious();
         var next = State();
         var reminders = new List<CombatReminder>(Reminders);
         if (context)

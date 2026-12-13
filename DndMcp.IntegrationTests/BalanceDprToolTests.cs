@@ -71,6 +71,20 @@ public sealed partial class BalanceDprToolTests : IClassFixture<McpServerHarness
     private static string Round1(string build, string target = """{"ac": 15}""", string extra = "") =>
         $$"""{"build": {{build}}, "target": {{target}}, "horizon": "round1"{{extra}}}""";
 
+    [Fact]
+    public async Task CallTool_ExtraAttackNamingNoAttackInAOneAttackBuild_UsesItAndSaysSo()
+    {
+        // Contract Stage 1, 1.5: builds are shared with balance_simulate, where haiku twice wrote Action Surge without its
+        // attack (P05, P11). The default is the resolver's, so this tool reads it the same way and says so; with the attack
+        // named the result is the same number with no note.
+        var unnamed = await Success(Round1(Fighter2014(ActionSurge.Replace("\"attack\": \"Greatsword\", ", "", StringComparison.Ordinal))));
+        var named = await Success(Round1(Fighter2014(ActionSurge)));
+
+        Assert.Contains("- Read as: build modifiers item 1 (extra_attack \"Action Surge\") names no attack; used its only attack, \"Greatsword\".", unnamed, StringComparison.Ordinal);
+        Assert.DoesNotContain("Read as: ", named, StringComparison.Ordinal);
+        Assert.Equal(HeadlineRegex().Match(named).Groups["dpr"].Value, HeadlineRegex().Match(unnamed).Groups["dpr"].Value);
+    }
+
     [GeneratedRegex(@"^\*\*(?<dpr>\d+\.\d\d)\*\* damage per round at level (?<level>\d+) against (?<target>.+?) — (?<horizon>.+?)\. For scale", RegexOptions.Multiline)]
     private static partial Regex HeadlineRegex();
 

@@ -65,6 +65,17 @@ public sealed record SimulationReport
     /// </summary>
     public required Proportion AnyPartyDying { get; init; }
 
+    /// <summary>
+    /// At least one party member dead or dying at the end (<see cref="AnyPartyDeath"/> or <see cref="AnyPartyDying"/>): the
+    /// headline's lead figure (contract Stage 1, 1.4, D4). A wipe leaves its members dying, not dead, so "a party member
+    /// dies 4%" beside a 100% defeat reads as a 4% death risk (sonnet P09); this figure counts every fight that put a
+    /// life at stake. Left out of the JSON so the goldens, which pin the engine's figures byte for byte, are unchanged; for
+    /// that it cannot be <c>required</c> (System.Text.Json refuses a required property it ignores), so the simulator,
+    /// which builds every report, always sets it, and the default is no fights.
+    /// </summary>
+    [JsonIgnore]
+    public Proportion AnyPartyDeadOrDying { get; init; } = SimulationStatistics.Wilson(0, 0);
+
     /// <summary>How long the fights lasted.</summary>
     public required RoundsSummary Rounds { get; init; }
 
@@ -119,6 +130,45 @@ public sealed record SimulationReport
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Resumed { get; init; }
+
+    /// <summary>
+    /// What the simulator read differently from what it was sent, one <c>Read as: </c> line each (contract Stage 1 §3.1):
+    /// an enum value in extra quotes, a build's extra attack that named no attack (a compare feature's own included), a
+    /// slot key spelled another way. The host adds its own (a monster from another edition or under another name, a count
+    /// or extra quotes in a monster's name, an archetype's hp below its own maximum, precision over iterations) and renders
+    /// them first in the notes, never dropped by the notes cap: a model that does not see how its input was read reports
+    /// the wrong fight.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> InputNotes { get; init; } = [];
+
+    /// <summary>
+    /// <see cref="InputNotes"/> as the JSON carries them: left out when empty, so a report with nothing read differently
+    /// serializes exactly as it did before they existed (<c>SimulationGoldenTests</c> pins that byte for byte).
+    /// </summary>
+    [JsonPropertyName(nameof(InputNotes))]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? InputNotesWhenAny => InputNotes.Count == 0 ? null : InputNotes;
+
+    /// <summary>
+    /// At most <see cref="SimulationCaveats.Max"/> lines, each starting "Caveat: ", that say where these numbers are known
+    /// to be off (contract Stage 1, 1.3): casters whose spells stop at 3rd level, low-level casters with only cantrips,
+    /// many enemies per party member, a member who cannot hurt an enemy. The host prints them under the headline, where a
+    /// model reads before it quotes a figure. Not in the JSON (the goldens pin the engine's figures, not the wording).
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> Caveats { get; init; } = [];
+
+    /// <summary>
+    /// Who starts how, in one line for the header (contract Stage 1, 1.4): <see cref="FreshStart"/> unless an entry's
+    /// <c>current_hp</c>, <c>temp_hp</c> or <c>uses_left</c>, or a live state, says otherwise; then who starts where. A
+    /// model asked "who wins from here" must see whether the run started from here. Not in the JSON, as above.
+    /// </summary>
+    [JsonIgnore]
+    public string Start { get; init; } = FreshStart;
+
+    /// <summary>The start line of a fight nobody's entry or live state changes.</summary>
+    public const string FreshStart = "Everyone starts at full HP with every resource, as in a fresh fight after a long rest.";
 }
 
 /// <summary>One policy echoed: its field, its value and what the value means.</summary>
@@ -208,6 +258,13 @@ public sealed record CombatantReport
 
     /// <summary>Mean legendary actions taken per fight, or null.</summary>
     public double? LegendaryActions { get; init; }
+
+    /// <summary>
+    /// A monster that is down, not dead, at 0 HP until its next turn (the troll's Regeneration): "whatever makes no death
+    /// saves dies at 0 HP" is untrue of it, so the table's note leaves that out. Not in the JSON (the goldens).
+    /// </summary>
+    [JsonIgnore]
+    public bool RegeneratesFromZero { get; init; }
 }
 
 /// <summary>
@@ -281,4 +338,20 @@ public sealed record CompareReport
 
     /// <summary>E[dying(variant) − dying(baseline)] per fight, with its CLT interval.</summary>
     public required MeanEstimate AnyDyingDifference { get; init; }
+
+    /// <summary>
+    /// P(a party member is dead or dying at the end) without the feature: the headline's lead figure
+    /// (<see cref="SimulationReport.AnyPartyDeadOrDying"/>), which the table leads its death rows with too (review pins.4).
+    /// Left out of the JSON, as the headline's is, so the goldens are unchanged; the simulator always sets it.
+    /// </summary>
+    [JsonIgnore]
+    public Proportion BaselineAnyDeadOrDying { get; init; } = SimulationStatistics.Wilson(0, 0);
+
+    /// <summary>P(a party member is dead or dying at the end) with it.</summary>
+    [JsonIgnore]
+    public Proportion VariantAnyDeadOrDying { get; init; } = SimulationStatistics.Wilson(0, 0);
+
+    /// <summary>E[dead or dying(variant) − dead or dying(baseline)] per fight, with its CLT interval.</summary>
+    [JsonIgnore]
+    public MeanEstimate AnyDeadOrDyingDifference { get; init; } = SimulationStatistics.Mean(0L, 0L, 0);
 }

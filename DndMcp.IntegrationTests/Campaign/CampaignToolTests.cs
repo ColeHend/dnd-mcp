@@ -56,8 +56,9 @@ public sealed partial class CampaignToolTests : IAsyncLifetime
         var text = await _s.Call("campaign", """{"action":"list"}""");
 
         Assert.Equal(
-            "# Campaigns\n\nNo campaigns yet. Create one: campaign {\"action\": \"create\", \"name\": \"…\", \"role\": \"player\" or \"dm\", " +
-            "\"ruleset\": \"2014\", \"2024\" or \"mixed\"}.\n",
+            "# Campaigns\n\nThere are no campaigns yet. Create one with campaign {\"action\": \"create\", \"name\": \"…\", \"role\": \"player\" or " +
+            "\"dm\", \"ruleset\": \"2014\", \"2024\" or \"mixed\"}. " +
+            "Fight odds, encounter difficulty and DPR need no campaign: e.g. balance_simulate with {\"archetype\": \"fighter\", \"level\": 5} entries.\n",
             text);
         Assert.False(File.Exists(_s.DatabasePath), "listing campaigns created campaigns.db");
     }
@@ -73,7 +74,8 @@ public sealed partial class CampaignToolTests : IAsyncLifetime
 
         Assert.Equal(
             "An error occurred invoking 'campaign': There are no campaigns yet. Create one with campaign {\"action\": \"create\", " +
-            "\"name\": \"…\", \"role\": \"player\" or \"dm\", \"ruleset\": \"2024\"}.",
+            "\"name\": \"…\", \"role\": \"player\" or \"dm\", \"ruleset\": \"2024\"}. " +
+            "Fight odds, encounter difficulty and DPR need no campaign: e.g. balance_simulate with {\"archetype\": \"fighter\", \"level\": 5} entries.",
             text);
         Assert.False(File.Exists(_s.DatabasePath), "a refused read created campaigns.db");
     }
@@ -1293,7 +1295,8 @@ public sealed class CampaignToolSurfaceTests : IClassFixture<McpServerHarness>
         var campaign = Assert.Single(await _server.Client.ListToolsAsync(), t => t.Name == "campaign").Description;
 
         Assert.Contains(
-            "omitted, it is this session's current one (set by use, create, or a campaign_session start or end that names its " +
+            // Review combat.8: a combat start that names a campaign makes it current too (K4).
+            "omitted, it is this session's current one (set by use, create, a combat start, or a campaign_session start or end that names its " +
             "campaign), else the one last chosen with use or create, else the only one.\n",
             campaign, StringComparison.Ordinal);
     }

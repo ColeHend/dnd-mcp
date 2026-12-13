@@ -1,6 +1,7 @@
 using DndMcp.Domain.Characters;
 using DndMcp.Domain.Combat;
 using DndMcp.Domain.Core;
+using DndMcp.Domain.Encounters;
 using DndMcp.Domain.Features;
 using DndMcp.Domain.Simulation;
 using Xunit;
@@ -144,10 +145,147 @@ public sealed class TrackerSimulationTests
         var result = TrackerSimulation.Build(s, new TrackerSimulationInputs { Sheets = new Dictionary<string, CharacterSheet> { ["e-kit"] = kit } });
         Assert.Equal(["Kit"], result.Party.Select(p => p.Spec.Name));
         Assert.Equal([((int?)null, (int?)null, (int?)null), (null, 14, null), (70, null, null)], result.Enemies.Select(e => (e.Spec.Hp, e.Spec.Ac, e.Spec.Count)));
-        Assert.Contains(result.Notes, n => n.Contains("Thug is left out: a custom combatant has no stat block", StringComparison.Ordinal));
+        Assert.Contains(result.Notes, n => n.Contains("Thug is left out: a custom combatant is simulated as a typical creature of its CR, and it has none", StringComparison.Ordinal));
         Assert.Contains(result.Notes, n => n == "Neutral combatants are left out: Bystander.");
         Assert.Contains(result.Notes, n => n == "Combatants who left are left out: Coward.");
         Assert.Contains(result.Notes, n => n.Contains("Hero is left out", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Fresh_ACustomCombatantWithACr_RunsAsATypicalCreatureOfItsCr_WithoutOneItIsLeftOutWithTheSetCall()
+    {
+        // Review F-C1 (merge.3): a homebrew creature has no SRD entry, so "add it with srd" could not be followed. One with a
+        // CR runs as a typical creature of that CR (the not-found template's sizing) with its own hp, ac and resistances;
+        // immunities and vulnerabilities, which a build cannot carry, are said. One with no CR gets the call that adds it.
+        var s = Add(Encounter(E2024), new AddEntry { Name = "Trainer", Hp = HpChoice.Of(30), Ac = 12, Side = "party", Resist = ["fire"], Cr = ChallengeRating.Parse("2") }).Next;
+        s = Add(s, new AddEntry { Name = "Charizard", Hp = HpChoice.Of(60), Ac = 15, Immune = ["fire"], Vulnerable = ["cold"], Cr = ChallengeRating.Parse("5") },
+            new AddEntry { Name = "Lt. Surge", Hp = HpChoice.Of(40), Ac = 14 }).Next;
+        var result = TrackerSimulation.Build(s, new TrackerSimulationInputs { CampaignSlug = "enc" });
+
+        var trainer = Assert.Single(result.Party).Spec;
+        Assert.Equal(("Trainer", 30, 12, 2), (trainer.Name, trainer.Hp, trainer.Ac, trainer.Build!.Level));
+        Assert.Equal(["fire"], trainer.Build.Modifiers!.Select(m => m.Type));
+        var charizard = Assert.Single(result.Enemies).Spec;
+        Assert.Equal(("Charizard", 60, 15, 5), (charizard.Name, charizard.Hp, charizard.Ac, charizard.Build!.Level));
+        var t = SimulationInput.Typical(E2024, ChallengeRating.Parse("5"), 60, 15);
+        Assert.Contains(
+            $"Charizard: no stat block; run as a typical CR 5 creature (to-hit +{t.ToHit}, 2 attacks of {t.Damage}) with its own hp 60 and ac 15. " +
+            "Its immunity to fire and vulnerability to cold are not simulated: a build takes only resistances.",
+            result.Notes);
+        Assert.Contains(result.Notes, n => n.StartsWith("Trainer: no stat block; run as a typical CR 2 creature (", StringComparison.Ordinal) &&
+            n.EndsWith(") with its own hp 30 and ac 12, resisting fire.", StringComparison.Ordinal));
+        Assert.Contains(
+            "Lt. Surge is left out: a custom combatant is simulated as a typical creature of its CR, and it has none; give it one: " +
+            "combat {\"action\": \"set\", \"combatants\": [{\"name\": \"Lt. Surge\", \"cr\": …}], \"campaign\": \"enc\"}; " +
+            "or give it in this call's enemies as a build with hp and ac.",
+            result.Notes);
+        Assert.DoesNotContain(result.Notes, n => n.Contains("add it with srd", StringComparison.Ordinal));
+        Assert.Equal(40, Run(result, E2024).Iterations);
+    }
+
+    [Fact]
+    public void FromState_ACustomCombatantWithACr_StartsFromItsLiveHp_AsATypicalCreature()
+    {
+        // Review F-C1 and combat.11: from_state takes the same route and the same wording as a fresh fight.
+        var s = Add(Encounter(E2024), new AddEntry { Name = "Raichu", Hp = HpChoice.Of(35), Ac = 14, Side = "party", Cr = ChallengeRating.Parse("3") }).Next;
+        s = Add(s, new AddEntry { Name = "Gengar", Hp = HpChoice.Of(30), Ac = 13, Cr = ChallengeRating.Parse("1/2") }, new AddEntry { Name = "Grunt", Hp = HpChoice.Of(10), Ac = 11 }).Next;
+        s = Step(s, new InitiativeOp { Rolls = [new("raichu", Total: 20), new("gengar", Total: 15), new("grunt", Total: 5)] }).Next;
+        s = Step(s, new DamageOp(["gengar"]) { Amount = 12 }).Next;
+        var result = TrackerSimulation.Build(s, new TrackerSimulationInputs { FromState = true });
+
+        var gengar = Assert.Single(result.Enemies);
+        Assert.Equal((30, 18, 1), (gengar.Spec.Hp, gengar.Start!.Hp, gengar.Spec.Build!.Level));
+        Assert.Contains(result.Notes, n => n.StartsWith("Gengar: no stat block; run as a typical CR 1/2 creature (to-hit +", StringComparison.Ordinal));
+        Assert.Contains(result.Notes, n => n.StartsWith("Grunt is left out: a custom combatant is simulated as a typical creature of its CR, and it has none; give it one: combat {", StringComparison.Ordinal) &&
+            n.EndsWith("; or simulate without from_state and give it in the call's enemies as a build with hp and ac.", StringComparison.Ordinal));
+        Assert.True(Run(result, E2024).Resumed);
+    }
+
+    [Fact]
+    public void Fresh_ACustomCombatantWithNoCrInAPlannedFight_TheSetCallNamesItsEncounter()
+    {
+        // Review F-C1 (mutation K30): with no encounter, a set call acts on the active fight, or fails when none runs, so the
+        // hint for a planned fight must name it. An active fight's call needs none (the existing tests above pin that).
+        var planned = Add(Encounter(E2024, "Gym") with { Status = "planned" },
+            new AddEntry { Name = "Trainer", Hp = HpChoice.Of(30), Ac = 12, Side = "party", Cr = ChallengeRating.Parse("2") },
+            new AddEntry { Name = "Lt. Surge", Hp = HpChoice.Of(40), Ac = 14 }).Next;
+        var active = planned with { Status = "active" };
+
+        var note = Assert.Single(TrackerSimulation.Build(planned, new TrackerSimulationInputs { CampaignSlug = "enc" }).Notes, n => n.StartsWith("Lt. Surge is left out", StringComparison.Ordinal));
+        var activeNote = Assert.Single(TrackerSimulation.Build(active, new TrackerSimulationInputs { CampaignSlug = "enc" }).Notes, n => n.StartsWith("Lt. Surge is left out", StringComparison.Ordinal));
+
+        Assert.Contains("give it one: combat {\"action\": \"set\", \"encounter\": \"Gym\", \"combatants\": [{\"name\": \"Lt. Surge\", \"cr\": …}], \"campaign\": \"enc\"};", note, StringComparison.Ordinal);
+        Assert.Contains("give it one: combat {\"action\": \"set\", \"combatants\": [{\"name\": \"Lt. Surge\", \"cr\": …}], \"campaign\": \"enc\"};", activeNote, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FromState_AnEnemyAsleepAboveZeroHp_IsLeftOutWithANoteAndACaveat_ADroppedOneAsBefore_ASleepingMemberKeepsItsSleep()
+    {
+        // Review R1.2 (the user's Vermilion Gym, user2 sim2): Lt. Surge asleep through Misty's concentration and Grunt 2
+        // asleep until a Wis save were both struck out as defeated (D16) above 0 HP, and from_state dropped them without a
+        // word: "the party wins 100%" against one Grunt. They stay out (the engine has no sleep that ends on damage, so seeding
+        // one would mislead the other way), but each gets a note with the call that wakes it, and one caveat says the odds
+        // assume they never wake. An enemy at 0 HP is left out as before, silently; a party member's sleep is already a
+        // starting condition.
+        var s = Add(Encounter(E2024, "Vermilion Gym"),
+            new AddEntry { Name = "Raichu", Hp = HpChoice.Of(35), Ac = 14, Side = "party", Cr = ChallengeRating.Parse("2") },
+            new AddEntry { Name = "Misty", Hp = HpChoice.Of(30), Ac = 12, Side = "party", Cr = ChallengeRating.Parse("1") },
+            new AddEntry { Name = "Pikachu", Hp = HpChoice.Of(20), Ac = 13, Side = "party", Cr = ChallengeRating.Parse("1") }).Next;
+        s = Add(s,
+            new AddEntry { Name = "Lt. Surge", Hp = HpChoice.Of(45), Ac = 14, Cr = ChallengeRating.Parse("3") },
+            new AddEntry { Name = "Grunt", Hp = HpChoice.Of(22), Ac = 12, Cr = ChallengeRating.Parse("1/2") },
+            new AddEntry { Name = "Grunt 2", Hp = HpChoice.Of(22), Ac = 12, Cr = ChallengeRating.Parse("1/2") },
+            new AddEntry { Name = "Grunt 3", Hp = HpChoice.Of(22), Ac = 12, Cr = ChallengeRating.Parse("1/2") }).Next;
+        s = Step(s, new InitiativeOp
+        {
+            Rolls = [new("raichu", Total: 20), new("misty", Total: 18), new("pikachu", Total: 16), new("lt-surge", Total: 15), new("grunt", Total: 12),
+                     new("grunt-2", Total: 10), new("grunt-3", Total: 5)],
+        }).Next;
+        s = Step(s, new ConcentrationOp(["misty"]) { Spell = "Sleep" }).Next;
+        s = Step(s, new ConditionOp(["lt-surge"]) { Add = ["unconscious"], Duration = "concentration", Source = "misty" }).Next;
+        s = Step(s, new ConditionOp(["grunt-2"]) { Add = ["unconscious"], Duration = "save ends", Dc = 13, Ability = "wis" }).Next;
+        s = Step(s, new DamageOp(["grunt-2"]) { Amount = 5 }).Next;
+        s = Step(s, new DamageOp(["grunt-3"]) { Amount = 22 }).Next;
+        s = Step(s, new ConditionOp(["pikachu"]) { Add = ["unconscious"], Duration = "save ends", Dc = 12, Ability = "wis", Source = "grunt" }).Next;
+        Assert.True(s.Named("Lt. Surge").Defeated && s.Named("Grunt 2").Defeated && s.Named("Grunt 3").Defeated);
+
+        var result = TrackerSimulation.Build(s, new TrackerSimulationInputs { FromState = true, CampaignSlug = "test" });
+
+        Assert.Equal(["Grunt"], result.Enemies.Select(e => e.Spec.Name));
+        Assert.Contains(
+            "Lt. Surge is left out: unconscious from a condition at 45/45 HP, which the tracker counts as defeated. If it can wake during the fight, " +
+            "end the condition first (combat {\"action\": \"condition\", \"targets\": [\"lt-surge\"], \"remove\": [\"unconscious\"], \"campaign\": \"test\"}) " +
+            "or simulate without from_state.",
+            result.Notes);
+        Assert.Contains(result.Notes, n => n.StartsWith("Grunt 2 is left out: unconscious from a condition at 17/22 HP, which the tracker counts as defeated.", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Notes, n => n.Contains("Grunt 3", StringComparison.Ordinal));
+        Assert.Equal(["Caveat: Lt. Surge and Grunt 2 (unconscious above 0 HP) are left out; these odds assume they never wake."], result.Caveats);
+
+        var pikachu = result.Party.Single(p => p.Spec.Name == "Pikachu");
+        var sleep = Assert.Single(pikachu.Start!.Conditions, c => c.Condition == "unconscious");
+        Assert.Equal(SD.SaveEnds, sleep.Duration);
+        Assert.DoesNotContain(result.Notes, n => n.StartsWith("Pikachu", StringComparison.Ordinal) && n.Contains("unconscious", StringComparison.Ordinal));
+
+        // The caveat outranks the computed ones when the cap would drop it: it changes who is in the fight.
+        var report = Run(result, E2024) with { Caveats = ["Caveat: one.", "Caveat: two.", "Caveat: three."] };
+        Assert.Equal([result.Caveats[0], "Caveat: one.", "Caveat: two."], TrackerSimulation.LeadCaveats(report, result.Caveats).Caveats);
+        Assert.Same(report, TrackerSimulation.LeadCaveats(report, []));
+    }
+
+    [Fact]
+    public void FromState_AnAsleepEnemysHitPoints_HaveThousandsSeparators()
+    {
+        // Review n5: the R1.2 note printed "at 1200/1200 HP" where every other number in the result reads "1,200".
+        var s = Add(Encounter(E2024, "Rest stop"),
+            new AddEntry { Name = "Raichu", Hp = HpChoice.Of(35), Ac = 14, Side = "party", Cr = ChallengeRating.Parse("2") },
+            new AddEntry { Name = "Snorlax", Hp = HpChoice.Of(1200), Ac = 12, Cr = ChallengeRating.Parse("5") },
+            new AddEntry { Name = "Grunt", Hp = HpChoice.Of(22), Ac = 12, Cr = ChallengeRating.Parse("1/2") }).Next;
+        s = Step(s, new InitiativeOp { Rolls = [new("raichu", Total: 20), new("snorlax", Total: 10), new("grunt", Total: 5)] }).Next;
+        s = Step(s, new ConditionOp(["snorlax"]) { Add = ["unconscious"] }).Next;
+
+        var result = TrackerSimulation.Build(s, new TrackerSimulationInputs { FromState = true });
+
+        Assert.Contains(result.Notes, n => n.StartsWith("Snorlax is left out: unconscious from a condition at 1,200/1,200 HP, which", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -158,8 +296,62 @@ public sealed class TrackerSimulationTests
             .Append(new PartyMemberSheet("e-new", "Newcomer", null)).ToList();
         var result = TrackerSimulation.Build(s, new TrackerSimulationInputs { CampaignParty = party });
         Assert.Equal(["Björn Mountainfell", "The amethyst Dragon Slayer", "The fishman monk"], result.Party.Select(p => p.Spec.Name));
-        Assert.Contains(result.Notes, n => n.StartsWith("The party is the campaign's current party", StringComparison.Ordinal));
+        Assert.Contains(
+            "The party is the campaign's current party (Björn Mountainfell, The amethyst Dragon Slayer, The fishman monk, Newcomer): the encounter has " +
+            "no party combatants yet, and combat start adds them unless given add_party false.",
+            result.Notes);
         Assert.Contains(result.Notes, n => n.StartsWith("Newcomer is left out: no sheet", StringComparison.Ordinal));
+        Assert.Contains(TrackerSimulation.ArchetypeInstead, result.Notes);
+    }
+
+    [Fact]
+    public void Fresh_APlannedFightWithACustomPartyPet_AlsoTakesTheCampaignPartyMembersStartWouldAdd_AnActiveFightDoesNot()
+    {
+        // Review R2.1 (the user's Vermilion Gym, recheck-2 sim0): Raichu, a custom party-side pet with a cr, made the planned
+        // fight's party side non-empty, so the campaign's party (the trainers) was left out without a word and the run read
+        // "the party wins 0%"; once combat start had added them (add_party, on by default; prepare records no choice), the same
+        // run read 75%. A planned fight is fought as start would seat it: the members not in it yet join after its own party
+        // side, with a note saying start adds them. An active fight's start already added them, so it takes none.
+        var planned = Add(Encounter(E2024, "Vermilion Gym") with { Status = "planned" },
+            new AddEntry { Name = "Raichu", Hp = HpChoice.Of(35), Ac = 14, Side = "party", Cr = ChallengeRating.Parse("2") },
+            new AddEntry { Name = "Lt. Surge", Hp = HpChoice.Of(45), Ac = 13, Cr = ChallengeRating.Parse("3") }).Next;
+        var party = PartyB().Where(p => p.EntityId != "e-slayer").Select(p => new PartyMemberSheet(p.EntityId!, p.EntityName!, p.Sheet)).ToList();
+        var inputs = new TrackerSimulationInputs { CampaignParty = party, CampaignSlug = "test" };
+
+        var result = TrackerSimulation.Build(planned, inputs);
+
+        Assert.Equal(["Raichu", "Björn Mountainfell", "The fishman monk"], result.Party.Select(p => p.Spec.Name));
+        Assert.Contains(
+            "The party also takes the campaign's current party members not in the encounter yet (Björn Mountainfell, The fishman monk): " +
+            "combat start adds them unless given add_party false.",
+            result.Notes);
+        Assert.Equal(["Lt. Surge"], result.Enemies.Select(e => e.Spec.Name));
+
+        var active = TrackerSimulation.Build(planned with { Status = "active" }, inputs);
+        Assert.Equal(["Raichu"], active.Party.Select(p => p.Spec.Name));
+        Assert.DoesNotContain(active.Notes, n => n.Contains("current party", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Fresh_APlannedFight_TakesOnlyTheMembersNotInItYet_OneWithNoSheetGetsTheArchetypeWayOut()
+    {
+        // Review R2.1: start's add_party skips a member whose entity is in the fight already, on any side or removed, so the
+        // simulation does too (Björn is seeded, the monk was removed); a member with no sheet joins with no hit points, which
+        // the simulation cannot run, so it is left out with the fix and the archetype way out.
+        var bjornAndMonk = PartyB().Where(p => p.EntityId != "e-slayer").ToList();
+        var planned = Add(Encounter(E2024, "Station") with { Status = "planned" }, [.. bjornAndMonk, Monster(Block(E2024, "aboleth"), hp: HpChoice.Avg)]).Next;
+        planned = planned with { Combatants = [.. planned.Combatants.Select(c => c.EntityId == "e-monk" ? c with { Removed = true } : c)] };
+        var party = bjornAndMonk.Select(p => new PartyMemberSheet(p.EntityId!, p.EntityName!, p.Sheet)).Append(new PartyMemberSheet("e-new", "Newcomer", null)).ToList();
+
+        var result = TrackerSimulation.Build(planned, new TrackerSimulationInputs { Sheets = Sheets(bjornAndMonk), CampaignParty = party });
+
+        Assert.Equal(["Björn Mountainfell"], result.Party.Select(p => p.Spec.Name));
+        Assert.Contains(
+            "The party also takes the campaign's current party members not in the encounter yet (Newcomer): combat start adds them unless given add_party false.",
+            result.Notes);
+        var at = result.Notes.ToList().IndexOf("Newcomer is left out: no sheet (give it one with campaign_character update).");
+        Assert.True(at >= 0);
+        Assert.Equal(TrackerSimulation.ArchetypeInstead, result.Notes[at + 1]);
     }
 
     [Fact]

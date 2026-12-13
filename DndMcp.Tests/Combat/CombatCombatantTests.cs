@@ -305,9 +305,17 @@ public sealed class CombatCombatantTests
     {
         // CV01: the sheet's until_removed Unconscious used to survive the heal ("regains consciousness" while still
         // incapacitated, concentration refused, every hit a reminder of an automatic critical).
-        var s = Add(Encounter(E2024), Pc("e-x", "X", "character:x", DownSheet()), new AddEntry { Name = "Orc", Hp = HpChoice.Of(15) }).Next;
-        s = Step(s, new InitiativeOp { Rolls = [new("X", Total: 5), new("Orc", Total: 12)] }).Next;
-        Assert.True(Step(s, new DamageOp(["X"]) { Amount = 1 }).Says(K.UnconsciousCrit, "X is unconscious"));
+        static EncounterState Down(CharacterSheet sheet) => Step(
+            Add(Encounter(E2024), Pc("e-x", "X", "character:x", sheet), new AddEntry { Name = "Orc", Hp = HpChoice.Of(15) }).Next,
+            new InitiativeOp { Rolls = [new("X", Total: 5), new("Orc", Total: 12)] }).Next;
+        var s = Down(DownSheet());
+
+        // Before the heal a hit reminds of the automatic critical. With two failures on the sheet a hit kills, and a creature
+        // the hit kills gets no such reminder (review n8), so the reminder is shown on the same sheet with none yet.
+        Assert.True(Step(Down(DownSheet() with { DeathSaves = new SheetDeathSaves(1, 0, false) }), new DamageOp(["X"]) { Amount = 1 }).Says(K.UnconsciousCrit, "X is unconscious"));
+        var killed = Step(s, new DamageOp(["X"]) { Amount = 1 });
+        Assert.True(killed.Next.Named("X").Dead);
+        Assert.Empty(killed.Of(K.UnconsciousCrit));
 
         var healed = Step(s, new HealOp(["X"]) { Amount = 5 });
 
@@ -654,5 +662,116 @@ public sealed class CombatCombatantTests
         var s = Fight(E2024, ("A", 20), ("B", 10));
         Assert.Throws<DndInputException>(() => Step(s, new ConcentrationOp(["A", "B"]) { Spell = "Bless" }));
         Assert.Throws<DndInputException>(() => Step(s, new DeathSaveOp(["A", "B"]) { Face = 10 }));
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------
+    // K3: a custom combatant's defences, CR and limited uses
+
+    private static AddEntry Charizard() => new()
+    {
+        Name = "Charizard",
+        Hp = HpChoice.Of(40),
+        Ac = 15,
+        Resist = ["Fire"],
+        Immune = ["poison"],
+        Vulnerable = ["cold"],
+        Cr = Domain.Encounters.ChallengeRating.Parse("3"),
+        Uses = new Dictionary<string, int> { ["Roost"] = 1 },
+    };
+
+    [Fact]
+    public void Custom_Defences_AreAppliedByTheDamagePath_AsAStatBlocksAre()
+    {
+        // K3: a custom creature's resistances worked only as effects (a condition on the board, removable as one).
+        var s = Add(Encounter(), Charizard()).Next;
+        var result = Step(s, new DamageOp(["charizard"])
+        {
+            Parts = [new DamagePartInput(10, null, "fire"), new DamagePartInput(10, null, "cold"), new DamagePartInput(5, null, "poison"), new DamagePartInput(4, null, "slashing")],
+        });
+        Assert.Equal(40 - 5 - 20 - 0 - 4, result.Next.Named("Charizard").Hp);
+        Assert.Empty(result.Next.Named("Charizard").Conditions);
+        Assert.Contains("Charizard (enemy): 40/40 HP, AC 15, initiative +0, CR 3, resists fire, immune to poison, vulnerable to cold, Roost 1/1.",
+            Add(Encounter(), Charizard()).Notes);
+    }
+
+    [Fact]
+    public void Custom_Uses_AreSpentAndRefusedLikeOtherTrackedUses()
+    {
+        // K3: the trainer's twice-a-day "Stay Up, Soldier!" could not be counted ("no resources").
+        var s = Add(Encounter(), new AddEntry { Name = "Trainer", Hp = HpChoice.Of(20), Uses = new Dictionary<string, int> { ["Stay Up, Soldier!"] = 2 } }).Next;
+        s = Step(s, new InitiativeOp { Rolls = [new("trainer", Total: 10)] }).Next;
+        var once = Step(s, new UseOp(["trainer"]) { Resource = "stay up soldier" });
+        Assert.Contains("Trainer: Stay Up, Soldier! 1 used, 1/2 left.", once.Notes);
+        var ex = Assert.Throws<DndInputException>(() => Step(once.Next, new UseOp(["trainer"]) { Resource = "Stay Up, Soldier!", Amount = 2 }));
+        Assert.Equal("Trainer's Stay Up, Soldier!: only 1 of 2 left; cannot spend 2.", ex.Message);
+    }
+
+    [Fact]
+    public void Custom_NoUses_TheRefusalSaysHowToGiveThem()
+    {
+        var s = Add(Encounter(), new AddEntry { Name = "Trainer", Hp = HpChoice.Of(20) }).Next;
+        s = Step(s, new InitiativeOp { Rolls = [new("trainer", Total: 10)] }).Next;
+        var ex = Assert.Throws<DndInputException>(() => Step(s, new UseOp(["trainer"]) { Resource = "Potion Toss" }));
+        Assert.Equal(
+            "resource \"Potion Toss\" is not one of Trainer's resources (it has none); give it limited uses with " +
+            "combat {\"action\": \"set\", \"combatants\": [{\"name\": \"Trainer\", \"uses\": {\"Potion Toss\": 1}}]}.",
+            ex.Message);
+    }
+
+    [Fact]
+    public void Custom_FieldsOnAMonsterOrASheetSeededCharacter_AreRefused_AndBadValuesNamed()
+    {
+        var monster = Assert.Throws<DndInputException>(() => Add(Encounter(E2014), Monster(Block(E2014, "ogre")) with { Resist = ["fire"] })).Message;
+        Assert.StartsWith("combatants item 1: resist, immune, vulnerable, cr and uses are for a custom combatant (a name with no srd, or a character without a sheet); a monster takes them from its stat block.", monster, StringComparison.Ordinal);
+        var sheet = Assert.Throws<DndInputException>(() => Add(Encounter(E2014), Pc("e-torch", "Torch", "character:torch", Torch()) with { Cr = Domain.Encounters.ChallengeRating.Parse("1") })).Message;
+        Assert.Contains("character:torch takes them from its sheet", sheet, StringComparison.Ordinal);
+
+        // Check K-3: the refusal names the way to what the refused field was for, not always an effect: defences get an
+        // effect, a CR gets end's xp, and an extra limited use a custom combatant (a monster) or the sheet (a character).
+        Assert.Contains("stat block. For more defences, add an effect: combat {\"action\": \"condition\"", monster, StringComparison.Ordinal);
+        var uses = Assert.Throws<DndInputException>(() => Add(Encounter(E2014), Monster(Block(E2014, "ogre")) with { Uses = new Dictionary<string, int> { ["Roar"] = 1 } })).Message;
+        Assert.EndsWith("stat block. For a limited use its stat block lacks, add the creature as a custom combatant (name, hp and ac, no srd) with uses.", uses, StringComparison.Ordinal);
+        Assert.DoesNotContain("defences", uses, StringComparison.Ordinal);
+        Assert.Contains("sheet. A character with a sheet is worth no XP; to award some, give xp at end: combat {\"action\": \"end\", \"xp\":", sheet, StringComparison.Ordinal);
+        Assert.DoesNotContain("defences", sheet, StringComparison.Ordinal);
+        var sheetUses = Assert.Throws<DndInputException>(() => Add(Encounter(E2014), Pc("e-torch", "Torch", "character:torch", Torch()) with { Uses = new Dictionary<string, int> { ["Roar"] = 1 } })).Message;
+        Assert.Contains("sheet. Its limited uses are its sheet's resources: add one with campaign_character update", sheetUses, StringComparison.Ordinal);
+
+        Assert.Contains("combatants item 1 resist \"water\" is not a damage type",
+            Assert.Throws<DndInputException>(() => Add(Encounter(), new AddEntry { Name = "X", Resist = ["water"] })).Message, StringComparison.Ordinal);
+        // Review combat.10: worded for uses, with the way on.
+        Assert.Contains("combatants item 1 uses \"Roost\" is 0; a use has 1 to 99 uses (spend them with the use action; a use stays once added).",
+            Assert.Throws<DndInputException>(() => Add(Encounter(), new AddEntry { Name = "X", Uses = new Dictionary<string, int> { ["Roost"] = 0 } })).Message, StringComparison.Ordinal);
+        Assert.Contains("uses names roost twice",
+            Assert.Throws<DndInputException>(() => Add(Encounter(), new AddEntry { Name = "X", Uses = new Dictionary<string, int> { ["Roost"] = 1, ["roost"] = 2 } })).Message, StringComparison.Ordinal);
+
+        // A character without a sheet is played as a custom combatant: it takes them.
+        var bare = Add(Encounter(), new AddEntry { EntityId = "e-npc", EntityName = "Gary", EntityHandle = "character:gary", Cr = Domain.Encounters.ChallengeRating.Parse("2") }).Next;
+        Assert.Equal("2", bare.Named("Gary").Custom!.Cr.ToString());
+    }
+
+    [Fact]
+    public void Custom_Set_ReplacesDefencesAndCr_SetsAUsesMaximum_KeepingWhatWasUsed()
+    {
+        var s = Add(Encounter(), Charizard()).Next;
+        s = Step(s, new InitiativeOp { Rolls = [new("charizard", Total: 10)] }).Next;
+        s = Step(s, new UseOp(["charizard"]) { Resource = "Roost" }).Next;
+
+        var set = Step(s, new SetOp([new SetEntry("Charizard") { Resist = [], Cr = Domain.Encounters.ChallengeRating.Parse("4"), Uses = new Dictionary<string, int> { ["roost"] = 2, ["Blast Burn"] = 1 } }]));
+        var c = set.Next.Named("Charizard");
+        Assert.Empty(c.Custom!.Resist);
+        Assert.Equal(["poison"], c.Custom.Immune);
+        Assert.Equal("4", c.Custom.Cr.ToString());
+        Assert.Equal((2, 1), (c.Resources["limited:Roost"].Max!.Value, c.Resources["limited:Roost"].Used!.Value));
+        Assert.Equal(1, c.Resources["limited:Blast Burn"].Max);
+        Assert.Contains("Charizard: resist fire → none, cr 3 → 4, Roost uses 1 → 2, Blast Burn uses none → 1.", set.Notes);
+
+        var twice = Step(set.Next, new UseOp(["charizard"]) { Resource = "Roost" }).Next;
+        var below = Assert.Throws<DndInputException>(() => Step(twice, new SetOp([new SetEntry("Charizard") { Uses = new Dictionary<string, int> { ["Roost"] = 1 } }]))).Message;
+        Assert.Contains("combatants item 1: Charizard's Roost has 2 used already; give it at least that many uses.", below, StringComparison.Ordinal);
+
+        var monster = Add(Encounter(E2014), Monster(Block(E2014, "ogre"), hp: HpChoice.Avg)).Next;
+        Assert.Contains("a custom combatant",
+            Assert.Throws<DndInputException>(() => Step(monster, new SetOp([new SetEntry("Ogre") { Immune = ["fire"] }]))).Message, StringComparison.Ordinal);
     }
 }

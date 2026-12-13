@@ -104,7 +104,7 @@ public sealed class CampaignTools
     [Description(
         "Your D&D campaigns: list them, create one, choose the one other campaign tools use, change its record, or see where " +
         "things stand. Every campaign tool takes campaign (a slug); omitted, it is this session's current one (set by use, create, " +
-        "or a campaign_session start or end that names its campaign), else the one last chosen with use or create, else the only one.\n" +
+        "a combat start, or a campaign_session start or end that names its campaign), else the one last chosen with use or create, else the only one.\n" +
         "- action \"list\": every campaign, with your character's handle in a player campaign.\n" +
         "- action \"summary\": campaign, perspective. The state of play: party, place, last recap, open quests and threads, " +
         "clocks; the author also sees secrets, inventions (accept / strike) and changes since the last session.\n" +

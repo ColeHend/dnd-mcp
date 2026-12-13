@@ -64,8 +64,7 @@ internal static class CampaignMarkdown
         b.Append("# Campaigns");
         if (campaigns.Count == 0)
         {
-            b.Append("\n\nNo campaigns yet. Create one: campaign {\"action\": \"create\", \"name\": \"…\", \"role\": \"player\" or \"dm\", ")
-                .Append("\"ruleset\": \"2014\", \"2024\" or \"mixed\"}.\n");
+            b.Append("\n\n").Append(NoCampaigns.ListText).Append('\n');
             return b.ToString();
         }
 

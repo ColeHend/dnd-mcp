@@ -357,8 +357,10 @@ internal static class EncounterMarkdown
 
     private static string? Notes(EncounterReport report)
     {
-        // What the campaign decided comes first: it says which rules and levels every number above was computed for.
-        var notes = report.CampaignNotes.Concat(report.Entries.SelectMany(e => e.Notes)).Distinct(StringComparer.Ordinal).ToList();
+        // How the input was read comes first (a count read out of a name, contract Stage 1 §3.1), then what the campaign
+        // decided: it says which rules and levels every number above was computed for.
+        var all = report.CampaignNotes.Concat(report.Entries.SelectMany(e => e.Notes)).Distinct(StringComparer.Ordinal).ToList();
+        var notes = all.Where(ReadAs).Concat(all.Where(n => !ReadAs(n))).ToList();
         if (report.For2014 is null && report.Entries.Any(e => e.Exclude))
         {
             notes.Add("exclude changes only the 2014 multiplier's count; the 2024 method counts every creature's XP.");
@@ -376,6 +378,8 @@ internal static class EncounterMarkdown
         }
 
         return notes.Count == 0 ? null : "**Notes:**\n" + Bullets(notes);
+
+        static bool ReadAs(string note) => note.StartsWith("Read as: ", StringComparison.Ordinal);
     }
 
     private static string Sources(EncounterReport report)

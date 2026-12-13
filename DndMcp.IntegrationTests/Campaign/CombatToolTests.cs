@@ -205,8 +205,8 @@ public sealed class CombatToolTests : IAsyncLifetime
         await Says("""{"action": "condition", "targets": ["ogre"], "add": ["frightened"], "source": "bjorn-mountainfell", "duration": "save ends", "dc": 13, "ability": "wis"}""",
             "- Ogre: frightened (Björn Mountainfell), until it saves (Wis DC 13 at the end of each of its turns).\n");
         await Says("""{"action": "condition", "targets": ["ogre-2"], "add": ["stunned"], "duration": "end of round 2", "round": 2}""",
-            "- Ogre 2: stunned (Björn Mountainfell), until the end of round 2.\n");
-        await Says("""{"action": "condition", "targets": ["ogre-2"], "remove": ["stunned"]}""", "- stunned (Björn Mountainfell) removed from Ogre 2.\n");
+            "- Ogre 2: stunned, until the end of round 2.\n"); // K2: stunned needs no source, so none is assumed
+        await Says("""{"action": "condition", "targets": ["ogre-2"], "remove": ["stunned"]}""", "- stunned removed from Ogre 2.\n");
         await Says("""{"action": "use", "targets": ["bjorn-mountainfell"], "resource": "Rage", "amount": -1}""", "- Björn Mountainfell: Rage 1 restored, 3/3 left.\n");
         await Says("""{"action": "legendary", "source": "aboleth", "name": "Lash"}""", "- Aboleth: legendary action Lash (1), 3/4 left.\n");
         await Says("""{"action": "legendary", "source": "aboleth", "resistance": true}""", "- Aboleth uses Legendary Resistance: it succeeds instead (3/4 left).\n");
@@ -287,7 +287,7 @@ public sealed class CombatToolTests : IAsyncLifetime
         _dice.Enqueue(3);
         await Says("""{"action": "heal", "targets": ["mage"], "dice": "1d4", "source": "kaz"}""", "- heal: `1d4` [3] = 3 · logged as \"Kaz: heal\"\n");
         await Says("""{"action": "condition", "targets": ["ogre"], "add": ["stunned"], "duration": "end of round", "round": 2}""",
-            "- Ogre: stunned (Björn Mountainfell), until the end of round 2.\n");
+            "- Ogre: stunned, until the end of round 2.\n"); // K2: stunned needs no source, so none is assumed
         await Says("""{"action": "set", "combatants": [{"name": "Ogre", "side": "neutral", "death_saves": true, "max_hp_reduction": 10}]}""",
             "- Ogre's hit point maximum is now 49: 59 → 49 HP.\n");
         await Says("""{"action": "damage", "targets": ["ogre"], "amount": 49}""", "| ~~Ogre~~ | neutral | 0/49 · death saves: 0 successes, 0 failures | 11 |");
@@ -599,6 +599,72 @@ public sealed class CombatToolTests : IAsyncLifetime
         Assert.Contains("- deep is now the current campaign: calls without campaign use it.\n", text, StringComparison.Ordinal);
         Assert.StartsWith("# Reef — round 0", state, StringComparison.Ordinal);
         Assert.DoesNotContain("now the current campaign", again, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Step_NamingACampaignThatIsNotCurrent_UsesItForTheCallOnly()
+    {
+        // K4: PLAN.md decides that start (and campaign_session start and end) naming a campaign makes it current, and says
+        // so (above); every other combat action uses the named campaign for the call alone.
+        await Combat("""{"action": "start", "name": "Reef", "campaign": "deep", "add_party": false, "combatants": [{"name": "Shark", "hp": 30}]}""");
+        await ScenarioCalls.Call(_server, "campaign", """{"action": "create", "name": "Other", "role": "dm", "ruleset": "2014", "slug": "other"}""");
+        await ScenarioCalls.Call(_server, "campaign", """{"action": "use", "campaign": "other"}""");
+
+        var text = await Combat("""{"action": "add", "campaign": "deep", "combatants": [{"name": "Eel", "hp": 10}]}""");
+        var summary = await ScenarioCalls.Call(_server, "campaign", """{"action": "summary"}""");
+
+        Assert.DoesNotContain("now the current campaign", text, StringComparison.Ordinal);
+        Assert.StartsWith("# Other (`other`)", summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Custom_DefencesCrAndUses_ThroughTheTool_KeptAcrossCallsAndAPreparedStart()
+    {
+        // K3, the homebrew fight: a trainer with a twice-a-day ability and a partner creature with resistances, each worth
+        // XP by its cr ("1/2" as a string, 3 as a number, as encounter_difficulty takes them).
+        var prepared = await Combat("""
+            {"action": "prepare", "name": "Gym", "campaign": "deep", "combatants": [
+              {"name": "Trainer Blue", "hp": 20, "ac": 12, "cr": "1/2", "uses": {"Stay Up, Soldier!": 2}},
+              {"name": "Charizard", "hp": 40, "ac": 15, "cr": 3, "resist": ["fire"], "immune": ["poison"], "vulnerable": ["cold"]}]}
+            """);
+        await Combat("""{"action": "start", "encounter": "Gym"}""");
+        await Combat("""
+            {"action": "initiative", "rolls": [{"combatant": "bjorn-mountainfell", "total": 15}, {"combatant": "kaz", "total": 12},
+              {"combatant": "trainer-blue", "total": 10}, {"combatant": "charizard", "total": 5}]}
+            """);
+
+        Assert.Contains("- Trainer Blue (enemy): 20/20 HP, AC 12, initiative +0, CR 1/2, Stay Up, Soldier! 2/2.\n", prepared, StringComparison.Ordinal);
+        Assert.Contains("- Charizard: 10 fire ½ (resistant) → 5 + 10 cold ×2 (vulnerable) → 20 + 5 poison ×0 (immune) → 0 = 25; 40 → 15\n",
+            await Combat("""{"action": "damage", "targets": ["charizard"], "parts": [{"amount": 10, "type": "fire"}, {"amount": 10, "type": "cold"}, {"amount": 5, "type": "poison"}]}"""),
+            StringComparison.Ordinal);
+        Assert.Contains("- Trainer Blue: Stay Up, Soldier! 1 used, 1/2 left.\n",
+            await Combat("""{"action": "use", "targets": ["trainer-blue"], "resource": "Stay Up, Soldier!"}"""), StringComparison.Ordinal);
+        Assert.Contains("only 1 of 2 left; cannot spend 2", await Refused("""{"action": "use", "targets": ["trainer-blue"], "resource": "Stay Up, Soldier!", "amount": 2}"""),
+            StringComparison.Ordinal);
+        Assert.Contains("- Charizard: cr 3 → 4.\n", await Combat("""{"action": "set", "combatants": [{"name": "Charizard", "cr": "4"}]}"""), StringComparison.Ordinal);
+        Assert.Contains("worth 1,200 XP", await Combat("""{"action": "end", "dry_run": true}"""), StringComparison.Ordinal);
+        Assert.Contains("combatants item 1: cr \"2.5\" is not a Challenge Rating", await Refused("""{"action": "add", "combatants": [{"name": "X", "cr": "2.5"}]}"""),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Condition_NoSourceOnAnotherCreature_IsCreditedToNobody_ASleepThatRunsOutUndefeats()
+    {
+        // K2 and K1, as the homebrew fight met them: on Björn's turn a type effect goes on Kaz with no source (it was
+        // credited to Björn), and a sleep on both ogres for one round left them struck out as defeated once it ran out.
+        await ReefAsync();
+
+        var effect = await Combat("""{"action": "condition", "targets": ["kaz"], "add": ["Dragon"], "duration": "until removed", "effect": {"resist": ["fire"]}}""");
+        var asleep = await Combat("""{"action": "condition", "targets": ["ogre*"], "add": ["unconscious"], "duration": "1 rounds"}""");
+        await Combat("""{"action": "next"}""");
+        await Combat("""{"action": "next"}""");
+        var awake = await Combat("""{"action": "next"}"""); // round 2, Björn's turn: the sleep ends
+
+        Assert.Contains("- Kaz: Dragon, until removed (it stays on the sheet after the fight).\n", effect, StringComparison.Ordinal);
+        Assert.Contains("| ~~Ogre~~ | enemy | 68/68 · defeated |", asleep, StringComparison.Ordinal);
+        Assert.Contains("- Ogre is back in the fight (no longer defeated).\n", awake, StringComparison.Ordinal);
+        Assert.Contains("| Ogre | enemy | 68/68 |", awake, StringComparison.Ordinal);
+        Assert.Contains("| Ogre 2 | enemy | 68/68 |", awake, StringComparison.Ordinal);
     }
 
     [Fact]

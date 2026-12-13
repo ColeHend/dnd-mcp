@@ -647,12 +647,24 @@ public sealed partial class SrdIndex : ISrdLookup, IDisposable
         return NameResolution.None;
     }
 
-    // The name key without a leading article and without a trailing kind word, then that with its last word's plural "s"
-    // dropped or added. Each form comes with the kinds its dropped kind word means (null when none was dropped). A kind
-    // phrase that is the whole rest of the name is kept: "Magic Item" is not "Magic".
-    private static IEnumerable<(string Key, string[]? Kinds)> LooseForms(string key)
+    /// <summary>
+    /// The name's key without a leading article ("the", "a", "an") and without a trailing kind word ("stat block",
+    /// "monster", "spell"): what a loose name lookup strips before it tries the other number. "The Pegasus" → "pegasus",
+    /// "Rhinoceros monster" → "rhinoceros", "the ogres stat block" → "ogres". A one-word name keeps its article, and a kind
+    /// phrase that is the whole rest of the name is kept ("Magic Item"). Callers that ask whether a name's own words are a
+    /// plural strip with this, so they strip exactly what <see cref="FindByName"/> does (review R6.1: "the Pegasus" is no
+    /// plural).
+    /// </summary>
+    public static string WithoutArticleOrKindWord(string name)
     {
-        var words = key.Split(' ');
+        ArgumentNullException.ThrowIfNull(name);
+        return string.Join(' ', LooseCore(SrdNames.Key(name).Split(' ')).Words);
+    }
+
+    // The words of a name key without a leading article and a trailing kind word, with the kinds that kind word means (null
+    // when none was dropped). A kind phrase that is the whole rest of the name is kept: "Magic Item" is not "Magic".
+    private static (string[] Words, string[]? Kinds) LooseCore(string[] words)
+    {
         var start = words.Length > 1 && LeadingArticles.Contains(words[0]) ? 1 : 0;
         var end = words.Length;
         string[]? kinds = null;
@@ -671,7 +683,14 @@ public sealed partial class SrdIndex : ISrdLookup, IDisposable
             }
         }
 
-        var core = words[start..end];
+        return (words[start..end], kinds);
+    }
+
+    // The name key without a leading article and without a trailing kind word (LooseCore), then that with its last word's
+    // plural "s" dropped or added. Each form comes with the kinds its dropped kind word means (null when none was dropped).
+    private static IEnumerable<(string Key, string[]? Kinds)> LooseForms(string key)
+    {
+        var (core, kinds) = LooseCore(key.Split(' '));
         var seen = new HashSet<string>(StringComparer.Ordinal) { key };
         var candidates = new List<(string, string[]?)>();
         void Add(IEnumerable<string> form)

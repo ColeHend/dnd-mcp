@@ -7,8 +7,9 @@ namespace DndMcp.Formatting;
 
 /// <summary>
 /// Renders a <see cref="SimulationReport"/> for <c>balance_simulate</c>: the headline first (P(party wins) with its 95%
-/// interval, defeat, draw, a death, a member left dying, rounds), then the per-combatant table, the comparison when asked, what the stat blocks
-/// leave out, the policies and assumptions, the seed with how to reproduce the result, and the replayed fight last.
+/// interval, a member dead or left dying, defeat, draw, rounds, then up to three caveats), the meta line with who starts
+/// how, then the per-combatant table, the comparison when asked, what the stat blocks leave out, the policies and
+/// assumptions, the seed with how to reproduce the result, and the replayed fight last.
 ///
 /// <para>
 /// <b>Bounded.</b> A typical result (a party of four against a few kinds of monster) stays under 8,000 characters and
@@ -42,7 +43,7 @@ internal static partial class SimulationMarkdown
     /// <summary>Resource lines (combatants) shown before the rest are summarised.</summary>
     public const int MaxResourceLines = 12;
 
-    /// <summary>Resolution notes shown.</summary>
+    /// <summary>Notes bullets shown: the Read as lines (never cut) first, then resolution notes in the room left.</summary>
     public const int MaxNotes = 8;
 
     /// <summary>
@@ -80,12 +81,14 @@ internal static partial class SimulationMarkdown
         return block + Format(report, seedGiven, notes, reserve: block.Length);
     }
 
-    // The report within MaxChars − reserve. The only reserve is an EncounterNotes block, at most MaxEncounterNotesChars by
-    // construction, so the report always keeps at least seven eighths of the room.
+    // The report within MaxChars − reserve. The reserve is an EncounterNotes block, at most MaxEncounterNotesChars by
+    // construction, so the report always keeps at least seven eighths of the room; and the room the call's Read as lines
+    // take after the result (ResultRoom: at most six short lines), so the whole result, those lines included, stays within
+    // MaxChars (Stage 1 review F-H1).
     private static string Format(SimulationReport report, bool seedGiven, IReadOnlyList<string> notes, int reserve)
     {
         ArgumentNullException.ThrowIfNull(report);
-        var max = MaxChars - Math.Clamp(reserve, 0, MaxEncounterNotesChars);
+        var max = MaxChars - Math.Clamp(reserve, 0, MaxEncounterNotesChars) - Math.Min(ResultRoom.Reserved, MaxChars / 8);
         var blocks = new List<string?>
         {
             Title(report) + "\n\n" + Headline(report),
@@ -96,7 +99,7 @@ internal static partial class SimulationMarkdown
             Warnings(report),
             Policies(report),
             Assumptions(report),
-            Notes(notes),
+            Notes(report.InputNotes, notes),
             SeedLine(report, seedGiven),
         };
 
@@ -222,25 +225,30 @@ internal static partial class SimulationMarkdown
     }
 
     /// <summary>
-    /// The outcome lines. A party member still dying when the fight stopped is its own figure, with what it means: the fight
-    /// ends the moment a side has nobody above 0 HP, so "a party member dies" counts only the deaths the fight dealt, and
-    /// "Party defeated 100% · a party member dies 0.1%" alone reads as a wipe nobody died in.
+    /// The outcome lines (contract Stage 1, 1.4, D4). The fight ends the moment a side has nobody above 0 HP, so a wipe
+    /// leaves its members dying, not dead, and their death saves are never rolled: "a party member dies 4%" beside a 100%
+    /// defeat reads as a 4% death risk (sonnet P09). So the line after the win rate leads with the fights in which a
+    /// party member dies or is left dying, with each part beside it, and defeat says what it means at the table: every PC
+    /// at 0 HP, a TPK unless the enemies leave. The caveats (<see cref="SimulationReport.Caveats"/>) close the block, where a
+    /// model reads before it quotes a figure.
     /// </summary>
     private static string Headline(SimulationReport report)
     {
         var fights = Number(report.Iterations);
         var dying = report.AnyPartyDying.Count == 0
             ? "."
-            : $" · a party member is left dying {Percent(report.AnyPartyDying.Estimate)} ({Interval(report.AnyPartyDying)}).\n" +
-              "*Left dying: at 0 HP, neither stable nor dead, when the fight stopped (it stops once a side has nobody above 0 HP); " +
-              "their death saves are not rolled, so whether they die is not in the figures.*";
+            : $" · left dying {Percent(report.AnyPartyDying.Estimate)} ({Interval(report.AnyPartyDying)}).\n" +
+              "*Left dying: at 0 HP and not stable when the fight stopped (once a side has nobody above 0 HP); their death saves are " +
+              "not rolled.*";
+        var caveats = report.Caveats.Count == 0 ? string.Empty : "\n" + string.Join("\n", report.Caveats);
         return
             $"**The party wins {Percent(report.PartyWins.Estimate)}** of {fights} fights ({Every(report.PartyWins)}95% CI {Interval(report.PartyWins)}).\n" +
-            $"Party defeated (every member at 0 HP) {Percent(report.PartyDefeated.Estimate)} ({Interval(report.PartyDefeated)}) · " +
-            $"draw at round {report.RoundCap.ToString(Invariant)} {Percent(report.Draw.Estimate)} ({Interval(report.Draw)}) · " +
-            $"a party member dies {Percent(report.AnyPartyDeath.Estimate)} ({Interval(report.AnyPartyDeath)}){dying}\n" +
+            $"A party member dies or is left dying: {Percent(report.AnyPartyDeadOrDying.Estimate)} ({Interval(report.AnyPartyDeadOrDying)}) · " +
+            $"dies {Percent(report.AnyPartyDeath.Estimate)} ({Interval(report.AnyPartyDeath)}){dying}\n" +
+            $"Party defeated (every PC at 0 HP: a TPK unless the enemies leave) {Percent(report.PartyDefeated.Estimate)} ({Interval(report.PartyDefeated)}) · " +
+            $"draw at round {report.RoundCap.ToString(Invariant)} {Percent(report.Draw.Estimate)} ({Interval(report.Draw)}).\n" +
             $"Rounds: mean {Decimal(report.Rounds.Mean.Mean, 2)} (95% CI {Decimal(report.Rounds.Mean.Low, 2)}–{Decimal(report.Rounds.Mean.High, 2)}), " +
-            $"median {Number(report.Rounds.P50)}, 90th percentile {Number(report.Rounds.P90)}.";
+            $"median {Number(report.Rounds.P50)}, 90th percentile {Number(report.Rounds.P90)}." + caveats;
     }
 
     // "all 10,000; " / "none; ": a whole-run result is exact for these fights, and the interval says what it means beyond them.
@@ -274,7 +282,9 @@ internal static partial class SimulationMarkdown
         }
 
         parts.Add($"seed {Seed(report.Seed)}{(seedGiven ? string.Empty : " (random)")}");
-        return "*" + string.Join(" · ", parts) + "*";
+
+        // Who starts how (contract Stage 1, 1.4, C04): a result read as "who wins from here" must say whether it began here.
+        return "*" + string.Join(" · ", parts) + "*\n" + report.Start;
     }
 
     /// <summary>
@@ -315,12 +325,15 @@ internal static partial class SimulationMarkdown
             Decimal(c.Kills.Mean, 2),
         ]);
 
+        // "The rest die at 0 HP" is untrue of a monster that regenerates from 0 HP (a troll is down until its turn), so the
+        // note leaves it out when one fights (contract Stage 1, 1.4, C05).
+        var restDie = report.Combatants.Any(c => c.RegeneratesFromZero) ? string.Empty : " (the rest die at 0 HP)";
         return "### Per combatant\n\n" +
-               "Per creature per fight; copies of an entry are pooled. Damage is after resistances, (effective) counts only the " +
-               "hit points it removed. Dead at end is shown for every party member and whatever makes death saves (the rest die " +
-               "at 0 HP); dying at end, for what makes death saves: at 0 HP, not yet stable or dead, when the fight stopped. " +
-               "Kills count the other side's deaths it caused (by damage, an outright kill such as Power Word Kill, or a sixth " +
-               "level of exhaustion); a death from failed death saves (or from regeneration stopped at 0 HP) is credited to no one.\n\n" +
+               "Per creature per fight; copies of an entry are pooled and share one initiative roll. Damage is after resistances; " +
+               $"(effective): only the HP it removed. Dead at end: every party member and whatever makes death saves{restDie}. " +
+               "Dying at end: at 0 HP and not stable when the fight stopped. Kills: the other side's deaths it caused (by damage, " +
+               "an outright kill such as Power Word Kill, or a sixth level of exhaustion); a death from failed death saves (or " +
+               "regeneration stopped at 0 HP) is credited to no one.\n\n" +
                SrdMarkdownText.Table(
                    ["Combatant", "Side", "From", "AC", report.Resumed ? "HP at start" : "HP", "Dropped to 0", "Dead at end", "Dying at end", "HP lost mean (p50 / p90)", "Damage dealt (effective)", "Damage taken (effective)", "Kills"],
                    rows);
@@ -422,7 +435,8 @@ internal static partial class SimulationMarkdown
         };
 
         // Beside the deaths whenever either run left a member dying: a feature that ends fights sooner leaves the fallen
-        // fewer rounds to fail their death saves, so "a party member dies" alone reads as lives saved.
+        // fewer rounds to fail their death saves, so "a party member dies" alone reads as lives saved. Led, as the headline
+        // is, by dead or dying (review pins.4): the table's first death row was the figure D4 says understates the risk.
         var dying = compare.BaselineAnyDying.Count + compare.VariantAnyDying.Count > 0;
         if (dying)
         {
@@ -432,6 +446,13 @@ internal static partial class SimulationMarkdown
                 $"{Percent(compare.BaselineAnyDying.Estimate)} ({Interval(compare.BaselineAnyDying)})",
                 $"{Percent(compare.VariantAnyDying.Estimate)} ({Interval(compare.VariantAnyDying)})",
                 Points(compare.AnyDyingDifference),
+            });
+            rows.Insert(1, new[]
+            {
+                "A party member dies or is left dying",
+                $"{Percent(compare.BaselineAnyDeadOrDying.Estimate)} ({Interval(compare.BaselineAnyDeadOrDying)})",
+                $"{Percent(compare.VariantAnyDeadOrDying.Estimate)} ({Interval(compare.VariantAnyDeadOrDying)})",
+                Points(compare.AnyDeadOrDyingDifference),
             });
         }
 
@@ -513,16 +534,22 @@ internal static partial class SimulationMarkdown
         return text.ToString().TrimEnd();
     }
 
-    private static string? Notes(IReadOnlyList<string> notes)
+    /// <summary>
+    /// The notes: first every line on how the input was read (<see cref="SimulationReport.InputNotes"/>, each "Read as: …",
+    /// contract Stage 1 §3.1), never capped, because a model that does not see how its call was read reports the wrong
+    /// fight; then the host's resolution notes in the room <see cref="MaxNotes"/> leaves, with a count of the rest.
+    /// </summary>
+    private static string? Notes(IReadOnlyList<string> inputNotes, IReadOnlyList<string> notes)
     {
-        if (notes.Count == 0)
+        if (inputNotes.Count == 0 && notes.Count == 0)
         {
             return null;
         }
 
-        var shown = string.Join("\n", notes.Take(MaxNotes).Select(n => "- " + n));
-        var more = notes.Count > MaxNotes ? $"\n- … and {Plural(notes.Count - MaxNotes, "more note", "more notes")}." : string.Empty;
-        return "### Notes\n\n" + shown + more;
+        var room = Math.Max(0, MaxNotes - inputNotes.Count);
+        var lines = inputNotes.Concat(notes.Take(room)).Select(n => "- " + n);
+        var more = notes.Count > room ? $"\n- … and {Plural(notes.Count - room, "more note", "more notes")}." : string.Empty;
+        return "### Notes\n\n" + string.Join("\n", lines) + more;
     }
 
     // How to repeat the run. A drawn seed is below 2^53 (SimulateTools.RandomSeed), so it is printed as the JSON number the

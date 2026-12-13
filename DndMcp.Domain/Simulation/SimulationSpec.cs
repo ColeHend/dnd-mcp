@@ -78,6 +78,27 @@ public sealed record CombatantSpec
 
     [Description("Makes death saves at 0 HP instead of dying (a named NPC). Party builds and archetypes always do.")]
     public bool? DeathSaves { get; init; }
+
+    /// <summary>
+    /// The hit points this creature starts the fight at (contract Stage 1, 1.7: "who wins from here" for a wounded party),
+    /// 0 to its maximum; the maximum stays <see cref="Hp"/> (else the archetype's or the stat block's), so healing restores
+    /// up to it. With <see cref="TempHp"/> and <see cref="UsesLeft"/> it is read by the Domain into the entry's
+    /// <see cref="CombatantStart"/> (<see cref="EntryStart"/>); the rest of a live state stays domain-only (X1).
+    /// </summary>
+    [Description("HP it starts at, 0 to its maximum (hp, else the archetype's or stat block's), which healing can restore. Count 1 only. Default: full.")]
+    public int? CurrentHp { get; init; }
+
+    [Description("Temporary HP it starts with, replacing a build's own temp_hp grant. Count 1 only.")]
+    public int? TempHp { get; init; }
+
+    /// <summary>
+    /// Uses left at the start of the fight, by name (contract Stage 1, 1.13). Unlike a live state's names, which are matched
+    /// and never refused (<see cref="CombatantStart"/>), a name here that matches nothing is refused listing the keys this
+    /// entry has: the model typed it, and a quiet fresh start would answer a question it did not ask.
+    /// </summary>
+    [Description("Uses it starts with, by name; count 1 only. Keys: \"slot:N\" (level N spell slots left), a limited feature " +
+                 "(\"Action Surge\", \"Second Wind\", \"Divine Smite\") or a monster's limited action (\"Fire Breath\"; 0: not recharged). Default: all.")]
+    public IReadOnlyDictionary<string, int>? UsesLeft { get; init; }
 }
 
 /// <summary>

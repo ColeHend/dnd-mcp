@@ -147,13 +147,16 @@ internal static class CampaignMarkdownText
     /// </summary>
     public static string Cap(string markdown, string hint, int max = MaxChars)
     {
-        if (markdown.Length <= max)
+        // Less the room the call's Read as lines take after the result (ResultRoom), so the whole result stays within max;
+        // the note keeps naming the ceiling.
+        var limit = Math.Max(0, max - ResultRoom.Reserved);
+        if (markdown.Length <= limit)
         {
             return markdown;
         }
 
         var note = $"\n\n_Output cut at {max.ToString("N0", Invariant)} characters; {hint}._";
-        var room = Math.Max(0, max - note.Length);
+        var room = Math.Max(0, limit - note.Length);
         var cut = markdown.LastIndexOf('\n', Math.Max(0, room - 1));
         return markdown[..WholeCharacters(markdown, cut > room / 2 ? cut : room)].TrimEnd() + note;
     }

@@ -289,8 +289,15 @@ public sealed class MonsterSpotCheckTests
         Assert.Equal("Tentacle x2 + 1 of [Fling, Lightning Strike, Swallow]", Routine(Assert.Single(kraken.Multiattacks)));
     }
 
+    /// <summary>
+    /// SRD 5.1 prints "Unarmed Strike (Vampire Form Only)" and "Bite (Bat or Vampire Form Only)", and mist form "can't take
+    /// any actions". The data keeps each attack only in the forms that may use it but copies the legendary actions to all
+    /// three, so the bat's legendary Unarmed Strike and the mist's Unarmed Strike and Bite name attacks those forms rightly
+    /// lack. Giving the forms those attacks would make them stronger than written; the steps do nothing there, said in a
+    /// note naming the form that has the attack, not warned as a dangling reference (lane E's five "unresolved" steps).
+    /// </summary>
     [Fact]
-    public void Vampire_2014_FormsKeepTheirOwnActionsAndWarnAboutTheOthers()
+    public void Vampire_2014_FormsKeepTheirOwnActionsAndNoteTheLegendaryStepsOnlyAnotherFormCanTake()
     {
         var vampire = Block("2014", "vampire-vampire");
         Assert.Equal(["Unarmed Strike x1, Bite x1", "Unarmed Strike x2"], vampire.Multiattacks.Select(Routine).Order());
@@ -298,11 +305,89 @@ public sealed class MonsterSpotCheckTests
         Assert.Equal((V.ActionKinds.UseActions, "Unarmed Strike"), (strike.Kind, Assert.Single(strike.Uses).ActionName));
         Assert.Equal(2, vampire.Legendary.Actions.Single(a => a.Name == "Bite").LegendaryCost);
         Assert.Contains(vampire.Warnings, w => w.Where == "Bite" && w.Message.Contains("willing creature", StringComparison.Ordinal));
+        Assert.Equal(2, vampire.Forms.Count);
 
         var bat = Block("2014", "vampire-bat");
         Assert.DoesNotContain(bat.Actions, a => a.Name == "Unarmed Strike");
-        Assert.Contains(bat.Warnings, w => w.Code == V.WarningCodes.UnresolvedReference && w.Message.Contains("unarmed strike", StringComparison.Ordinal));
-        Assert.Equal(2, vampire.Forms.Count);
+        Assert.Equal(V.ActionKinds.NotModelled, bat.Legendary!.Actions.Single(a => a.Name == "Unarmed Strike").Kind);
+        Assert.Equal((V.ActionKinds.UseActions, "Bite"), (bat.Legendary.Actions.Single(a => a.Name == "Bite").Kind, Assert.Single(bat.Legendary.Actions.Single(a => a.Name == "Bite").Uses).ActionName));
+        Assert.Contains(bat.Notes, n => n == "Legendary action Unarmed Strike: Unarmed Strike is an action of Vampire, Vampire Form only; this form cannot use it, so that step does nothing here.");
+
+        var mist = Block("2014", "vampire-mist");
+        Assert.All(mist.Legendary!.Actions, a => Assert.Equal(V.ActionKinds.NotModelled, a.Kind));
+        Assert.Contains(mist.Notes, n => n.StartsWith("Legendary action Bite: Bite is an action of Vampire, Vampire Form and Vampire, Bat Form only;", StringComparison.Ordinal));
+        Assert.DoesNotContain(new[] { vampire, bat, mist }.SelectMany(b => b.Warnings), w => w.Code == V.WarningCodes.UnresolvedReference);
+    }
+
+    /// <summary>
+    /// SRD 5.2.1 prints "Grave Strike (Vampire Form Only)"; Deathless Strike moves and makes one Grave Strike, so in bat or
+    /// mist form it only moves. The vampire form keeps it as a Grave Strike.
+    /// </summary>
+    [Theory]
+    [InlineData("vampire-bat")]
+    [InlineData("vampire-mist")]
+    public void Vampire_2024_DeathlessStrikeIsAGraveStrikeOnlyInVampireForm(string form)
+    {
+        var vampire = Block("2024", "vampire-vampire");
+        var strike = vampire.Legendary!.Actions.Single(a => a.Name == "Deathless Strike");
+        Assert.Equal((V.ActionKinds.UseActions, "Grave Strike"), (strike.Kind, Assert.Single(strike.Uses).ActionName));
+
+        var other = Block("2024", form);
+        Assert.Equal(V.ActionKinds.NotModelled, other.Legendary!.Actions.Single(a => a.Name == "Deathless Strike").Kind);
+        Assert.Contains(other.Notes, n => n == "Legendary action Deathless Strike: Grave Strike is an action of Vampire, Vampire Form only; this form cannot use it, so that step does nothing here.");
+        Assert.DoesNotContain(other.Warnings, w => w.Code == V.WarningCodes.UnresolvedReference);
+    }
+
+    /// <summary>
+    /// Misty Escape: at 0 hit points the vampire becomes mist with 0 hit points, can't act, and must flee to its resting
+    /// place. In one fight that is the same as dropping, which is what the simulator does, so it is no combat effect (a
+    /// note that keeps "it is not destroyed" for the DM), not a not_modelled warning that made every vampire look
+    /// half-simulated.
+    /// </summary>
+    [Theory]
+    [InlineData("2014")]
+    [InlineData("2024")]
+    public void Vampire_MistyEscapeIsNoCombatEffectAndSaysTheVampireSurvives(string edition)
+    {
+        var vampire = Block(edition, "vampire-vampire");
+
+        Assert.Equal(V.TraitKinds.NoCombatEffect, vampire.Traits.Single(t => t.Name.StartsWith("Misty Escape", StringComparison.Ordinal)).Kind);
+        Assert.Contains(vampire.Notes, n => n.StartsWith("Trait Misty Escape: no combat effect", StringComparison.Ordinal) && n.Contains("not destroyed", StringComparison.Ordinal));
+        Assert.DoesNotContain(vampire.Warnings, w => w.Where.Contains("Misty Escape", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The 2024 metallic dragons, deva and couatl cast "Shapechange (Beast or Humanoid form only …)": the 2014 SRD's Change
+    /// Shape (ancient metallic dragons, deva, couatl), a disguise, already no combat effect there. It is a note naming the limit, not a
+    /// not_modelled warning that made eight blocks warn for that spell alone; a block's other uncast spells still warn.
+    /// </summary>
+    [Theory]
+    [InlineData("adult-gold-dragon", null)]
+    [InlineData("ancient-silver-dragon", null)]
+    [InlineData("deva", null)]
+    [InlineData("adult-copper-dragon", "Spells not cast by the simulator: Greater Restoration (ends conditions).")]
+    [InlineData("couatl", "Spells not cast by the simulator: Greater Restoration (ends conditions); Sleep (puts creatures to sleep).")]
+    public void Shapechange_LimitedToBeastOrHumanoid_IsADisguiseWithNoCombatEffect(string slug, string? remaining)
+    {
+        var block = Block("2024", slug);
+
+        Assert.Contains(block.Notes, n => n.StartsWith("Spellcasting: no combat effect in the simulator: ", StringComparison.Ordinal) && n.Contains("Shapechange (Beast or Humanoid form only, a disguise)", StringComparison.Ordinal));
+        Assert.DoesNotContain(block.Warnings, w => w.Message.Contains("Shapechange", StringComparison.Ordinal));
+        Assert.Equal(remaining, block.Warnings.SingleOrDefault(w => w.Where == "Spellcasting")?.Message);
+    }
+
+    /// <summary>
+    /// The 2014 mummy lord's Whirlwind of Sand turns it to sand, moves it 60 feet and turns it back in one legendary
+    /// action: movement, which a gridless fight ignores, as it does the vampire's Move.
+    /// </summary>
+    [Fact]
+    public void MummyLord_2014_WhirlwindOfSandIsMovementWithNoCombatEffect()
+    {
+        var mummyLord = Block("2014", "mummy-lord");
+
+        Assert.Equal(V.ActionKinds.NotModelled, mummyLord.Legendary!.Actions.Single(a => a.Name == "Whirlwind of Sand").Kind);
+        Assert.Contains(mummyLord.Notes, n => n.StartsWith("Legendary action Whirlwind of Sand: no combat effect in the simulator", StringComparison.Ordinal));
+        Assert.DoesNotContain(mummyLord.Warnings, w => w.Where.Contains("Whirlwind of Sand", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -376,8 +376,7 @@ public sealed partial class CampaignStore
         var all = connection is null ? [] : HandleResolver.Campaigns(connection);
         if (all.Count == 0)
         {
-            throw new DndInputException(
-                "There are no campaigns yet. Create one with campaign {\"action\": \"create\", \"name\": \"…\", \"role\": \"player\" or \"dm\", \"ruleset\": \"2024\"}.");
+            throw new DndInputException(NoCampaigns.Message);
         }
 
         if (!string.IsNullOrWhiteSpace(campaign))

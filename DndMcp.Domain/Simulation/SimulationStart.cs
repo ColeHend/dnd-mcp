@@ -33,9 +33,24 @@ namespace DndMcp.Domain.Simulation;
 /// it is a concentration the build does not model, held all the same.) A loader that writes its own "not simulated" notes
 /// asks <see cref="SimulationStartNames.Match"/> first, so the two never say the same thing twice.
 /// </para>
+/// <para>
+/// <b>The split with an entry's own fields</b> (contract Stage 1, 1.13). A model's <c>current_hp</c>, <c>temp_hp</c> and
+/// <c>uses_left</c> on a <c>balance_simulate</c> entry become a start too (<see cref="EntryStart"/>, <see cref="FromEntry"/>),
+/// but there a name that matches nothing IS refused, listing the keys the entry has: the model typed the name itself and
+/// can fix it in one retry, while a loader's names come from a sheet and a tracker that need not agree with the build.
+/// Everything such a start does not name is as in a fresh fight.
+/// </para>
 /// </summary>
 public sealed record CombatantStart
 {
+    /// <summary>
+    /// Made from the entry's own <c>current_hp</c>, <c>temp_hp</c> and <c>uses_left</c> (<see cref="EntryStart"/>), not
+    /// from a live fight: what it does not name is as in a fresh fight (a no-setup concentration modifier such as Hex starts
+    /// up, as <c>Fight.StartOfFight</c> starts it; a null <see cref="Hp"/> keeps the fresh hit points, rolled when
+    /// <c>enemy_hp</c> is roll), and a <see cref="UsesLeft"/> name that matches nothing is refused instead of noted.
+    /// </summary>
+    public bool FromEntry { get; init; }
+
     /// <summary>
     /// Current hit points, 0 to the maximum (the entry's hp, else the stat block's average); the maximum stays the real
     /// one, because massive damage, damage at 0 HP, healing's cap, Bloodied and the healing policies all read it. 0 starts a

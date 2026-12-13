@@ -76,8 +76,9 @@ internal sealed record CampaignView(Perspective Perspective, bool AuthorView, st
         }
 
         // No file path in the message: a caller error reaches whoever drives the client, and the path says nothing it can act on.
-        using var connection = database.TryOpenExisting() ?? throw new DndInputException(
-            "There are no campaigns yet, so there is nothing to read. Create one with campaign {\"action\": \"create\"}.");
+        // The file is missing only if it was deleted after the caller resolved a campaign row (a race no test can stage
+        // through the tools: CampaignStore.Resolve refuses first), so this gives the same no-campaign answer as every site.
+        using var connection = database.TryOpenExisting() ?? throw new DndInputException(NoCampaigns.Message);
         var context = new KnowledgeLoader(connection, campaign).Resolve(perspective, asOfSession);
         return new CampaignView(perspective, context.IsAuthorView,
             CampaignMarkdownText.Banner(context.Perspective, context.IsAuthorView, context.CharacterName, typed: perspective), asOfSession);

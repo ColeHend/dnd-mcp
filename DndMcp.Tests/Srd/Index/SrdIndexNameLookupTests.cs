@@ -38,6 +38,27 @@ public sealed class SrdIndexNameLookupTests : IClassFixture<SrdIndexFixture>
         Assert.Null(best.MatchedAlias);
     }
 
+    // Review R6.1: what the loose lookup strips besides a plural ending, shared with the plural reading so the two cannot
+    // drift: a leading article and a trailing kind word, as a key. A one-word name keeps its article; a kind phrase that is
+    // the whole rest of the name stays.
+    [Theory]
+    [InlineData("The Pegasus", "pegasus")]
+    [InlineData("the Swarm of Bats", "swarm of bats")]
+    [InlineData("an octopus", "octopus")]
+    [InlineData("A Ogre", "ogre")]
+    [InlineData("Pegasus stat block", "pegasus")]
+    [InlineData("Rhinoceros monster", "rhinoceros")]
+    [InlineData("the ogres stat block", "ogres")]
+    [InlineData("Healing Word spell", "healing word")]
+    [InlineData("Ogre", "ogre")]
+    [InlineData("The", "the")]
+    [InlineData("Magic Item", "magic item")]
+    [InlineData("the monster", "monster")]
+    public void WithoutArticleOrKindWord_StripsWhatTheLooseLookupStrips(string name, string expected)
+    {
+        Assert.Equal(expected, SrdIndex.WithoutArticleOrKindWord(name));
+    }
+
     // The brief's example: the weapon property by its own name first, the glossary entry by its bare-name alias after.
     [Fact]
     public void FindByName_Finesse2024_IsTheWeaponPropertyThenTheGlossaryEntry()

@@ -34,6 +34,28 @@ public sealed class CombatJsonTests
     }
 
     [Fact]
+    public void Custom_DefencesAndCr_RoundTripInTheStatblockColumn_AStatBlockIsNeverReadAsOne()
+    {
+        // K3: a custom combatant's defences and CR live in the statblock column ({"custom":{…}}), which a stat block
+        // snapshot (always with a "ref") never shapes; no schema change.
+        var custom = new CustomStats { Cr = Domain.Encounters.ChallengeRating.Parse("1/2"), Resist = ["fire", "all"], Vulnerable = ["cold"], Extra = """{"later":1}""" };
+        var c = CombatantFactory.Custom("x", "Charizard", 40, 15, 0) with { Custom = custom };
+        var row = CombatJson.Columns(c, "enc-1");
+        Assert.Equal("""{"custom":{"cr":"1/2","resist":["fire","all"],"vulnerable":["cold"],"later":1}}""", row[CombatantColumns.Statblock]);
+        var back = CombatJson.FromColumns(row);
+        Assert.Null(back.StatBlock);
+        Assert.Equal(custom.Cr, back.Custom!.Cr);
+        Assert.Equal(["fire", "all"], back.Custom.Resist);
+        Assert.True(CombatJson.SameState(c, back));
+
+        var monster = CombatJson.FromColumns(CombatJson.Columns(CombatantState.FromStatBlock(Block(E2014, "mummy"), HpChoice.Avg, false, "m", "Mummy"), "enc-1"));
+        Assert.NotNull(monster.StatBlock);
+        Assert.Null(monster.Custom);
+        Assert.Null(CombatJson.Columns(CombatantFactory.Custom("y", "Plain", 5, 10, 0), "enc-1")[CombatantColumns.Statblock]);
+        Assert.Throws<InvalidDataException>(() => CombatJson.ReadCustom("""{"custom":{"cr":"2.5"}}"""));
+    }
+
+    [Fact]
     public void Conditions_UnknownKeysAtEveryDepth_AreKeptOnRewrite()
     {
         const string stored = """[{"id":"c1","name":"frightened","duration":"rounds","expires":{"round":11,"at":"start","of":"x","tz":1},"save":{"ability":"wis","dc":13,"adv":true},"effect":{"ac":2,"glow":"blue"},"applied":{"round":1,"turn_of":"x","by":"dm"},"later":{"a":1}}]""";

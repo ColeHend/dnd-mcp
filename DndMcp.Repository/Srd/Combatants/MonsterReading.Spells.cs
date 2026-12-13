@@ -104,6 +104,13 @@ internal sealed partial class MonsterReading
             }
 
             var profile = _normalizer.Profile(document);
+            if (IsDisguiseOnly(spell))
+            {
+                _uncastSpells.TryAdd(spell.Name, DisguiseReason);
+                none.Add($"{spell.Name} ({DisguiseReason})");
+                continue;
+            }
+
             if (!profile.IsCombat)
             {
                 _uncastSpells.TryAdd(spell.Name, profile.Reason ?? profile.Kind);
@@ -179,6 +186,18 @@ internal sealed partial class MonsterReading
         _blockSpells[block.Name] = added;
         return added;
     }
+
+    private const string DisguiseReason = "Beast or Humanoid form only, a disguise";
+
+    /// <summary>
+    /// Shapechange limited to "Beast or Humanoid form only" (2024 metallic dragons, deva, couatl): the 2024 SRD's
+    /// version of the Change Shape action the 2014 ancient metallic dragons, deva and couatl have, which the simulator
+    /// already reads as no combat effect. The form is a disguise: a dragon or deva gives up its own attacks, breath and spells to become a beast
+    /// or a humanoid, which no fight calls for. Left as a not_modelled spell it made each of these blocks warn for a spell
+    /// it would not cast. An unrestricted Shapechange (a caster that may take any form) keeps its warning.
+    /// </summary>
+    private static bool IsDisguiseOnly(RecordSpell spell) =>
+        spell.Slug == "shapechange" && spell.Notes?.StartsWith("Beast or Humanoid form only", StringComparison.Ordinal) == true;
 
     /// <summary>
     /// A spellcasting action with its own usage (2024 "Hellfire Spellcasting (Recharge 4-6)") spends that one usage

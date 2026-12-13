@@ -102,6 +102,34 @@ public sealed record CombatEffect(int? Ac, IReadOnlyList<string> Resist, IReadOn
 }
 
 /// <summary>
+/// What a custom combatant (no stat block, no sheet) carries that a stat block would otherwise give (K3): its damage
+/// defences, which the damage path applies as a stat block's, and its Challenge Rating, which gives its XP at <c>end</c>.
+/// Its limited uses are ordinary <c>"limited:&lt;name&gt;"</c> resources. Stored in the <c>statblock</c> column as
+/// <c>{"custom":{"cr":"1/2","resist":["fire"],"immune":["poison"],"vulnerable":["cold"]}}</c> (no schema change: the column
+/// holds a JSON object, and a stat block snapshot always has a <c>ref</c>, which this shape never has).
+/// </summary>
+public sealed record CustomStats
+{
+    /// <summary>Its Challenge Rating (its XP when defeated), or null: worth no XP.</summary>
+    public Encounters.ChallengeRating? Cr { get; init; }
+
+    /// <summary>Canonical damage types, or "all".</summary>
+    public IReadOnlyList<string> Resist { get; init; } = [];
+
+    public IReadOnlyList<string> Immune { get; init; } = [];
+
+    public IReadOnlyList<string> Vulnerable { get; init; } = [];
+
+    public string? Extra { get; init; }
+
+    /// <summary>Nothing set (not stored).</summary>
+    public bool IsEmpty => Cr is null && Resist.Count == 0 && Immune.Count == 0 && Vulnerable.Count == 0 && Extra is null;
+
+    /// <summary>Any damage defence.</summary>
+    public bool HasDefences => Resist.Count + Immune.Count + Vulnerable.Count > 0;
+}
+
+/// <summary>
 /// What a combatant concentrates on (contract §4): <c>{"spell":"Circle of Power","level":5,"duration":"rounds",
 /// "expires":{…},"pending":[17],"applied":{…}}</c>. No <see cref="Duration"/>: it never ends by time (cleared at
 /// <c>end</c>). <see cref="Pending"/> lists the DCs of the concentration saves due, oldest first.

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using DndMcp.Domain.Core;
 using DndMcp.Domain.Encounters;
 using DndMcp.Repository.Srd;
@@ -29,7 +30,7 @@ namespace DndMcp.Hosting;
 /// The model reads the tool's own vocabulary; the lookup underneath is one piece of code.
 /// </para>
 /// </summary>
-internal static class SrdMonsterLookup
+internal static partial class SrdMonsterLookup
 {
     private const int MaxEchoLength = 80;
 
@@ -43,6 +44,72 @@ internal static class SrdMonsterLookup
         ArgumentNullException.ThrowIfNull(index);
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         return text.Contains('/') ? ByRef(index, text, editions, wording) : ByName(index, text, editions, wording);
+    }
+
+    /// <summary>
+    /// What a <c>Read as:</c> line adds to a plural name read with no count (review P5.1), so the model sees it ran one and
+    /// knows how to ask for more.
+    /// </summary>
+    public const string PluralReadAsOne = "a plural with no count is read as one; give count for more";
+
+    /// <summary>
+    /// The singular a plural monster name stands for ("ogres" → "ogre", "liches" → "lich", "Pegasi" → "Pegasus",
+    /// <see cref="Domain.Simulation.SimulationInput.NameForms"/>), or null when <paramref name="name"/> is a ref, is an SRD
+    /// monster's name as written in either edition (its own, another edition's, a shared form's or a slug: "Swarm of Bats",
+    /// "Swarm of Wasps"), is one once a leading article or a trailing kind word is set aside ("the Pegasus", "the Swarm of
+    /// Bats", "Rhinoceros monster": <see cref="SrdIndex.WithoutArticleOrKindWord"/>, review R6.1), or has no singular that
+    /// is one. A plural reading is only for a name whose own words are plural. The lookup itself reads "ogres" as the Ogre
+    /// (a plural "s" dropped) but without a word, so a model that sent "ogres" believed it had several (review P5.1); the
+    /// tools read the singular themselves and say so. A singular named as written is preferred; one the lookup finds only
+    /// loosely ("the ogre") comes next; last, the singular of the name without its article and kind word ("ogres stat
+    /// block" → "ogre").
+    /// </summary>
+    public static string? Singular(SrdIndex index, string name)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        ArgumentNullException.ThrowIfNull(name);
+        if (string.IsNullOrWhiteSpace(name) || name.Contains('/', StringComparison.Ordinal) || NamesAMonster(index, name, loose: false))
+        {
+            return null;
+        }
+
+        var core = SrdIndex.WithoutArticleOrKindWord(name);
+        if (core.Length > 0 && NamesAMonster(index, core, loose: false))
+        {
+            return null;
+        }
+
+        var forms = Domain.Simulation.SimulationInput.NameForms(name).Skip(1).ToList();
+        return forms.FirstOrDefault(form => NamesAMonster(index, form, loose: false)) ??
+               forms.FirstOrDefault(form => NamesAMonster(index, form, loose: true)) ??
+               (core.Length > 0 ? Domain.Simulation.SimulationInput.NameForms(core).Skip(1).FirstOrDefault(form => NamesAMonster(index, form, loose: false)) : null);
+    }
+
+    // Whether name is a monster's in either edition, as ByName finds one; a loose match (a plural "s" dropped or added, a
+    // leading "the", a trailing kind word) counts only when asked for.
+    private static bool NamesAMonster(SrdIndex index, string name, bool loose)
+    {
+        foreach (var edition in SrdEdition.All)
+        {
+            try
+            {
+                if (index.FindByName(name, edition, SrdKinds.Monster) is { Best: not null } lookup && (loose || !lookup.LooseMatch))
+                {
+                    return true;
+                }
+            }
+            catch (DndInputException)
+            {
+                return false; // Too long, or no letters: the lookup's own refusal follows.
+            }
+
+            if (SharedForm(index, name, edition) is not null)
+            {
+                return true;
+            }
+        }
+
+        return BareSlug(name) is { } slug && SrdEdition.All.Any(edition => index.Get(edition, SrdKinds.Monster, slug) is not null);
     }
 
     /// <summary>
@@ -117,6 +184,16 @@ internal static class SrdMonsterLookup
         }
 
         var found = SrdEdition.All.Where(e => own[e] is not null).ToList();
+        if (found.Count == 0 && BareSlug(name) is { } slug)
+        {
+            foreach (var edition in SrdEdition.All)
+            {
+                own[edition] = index.Get(edition, SrdKinds.Monster, slug) is { } doc ? (doc, null) : null;
+            }
+
+            found = SrdEdition.All.Where(e => own[e] is not null).ToList();
+        }
+
         if (found.Count == 0)
         {
             throw NameNotFound(name, editions, lookups, wording);
@@ -178,6 +255,22 @@ internal static class SrdMonsterLookup
             $"which share CR {challenge.ChallengeRating} and {Number(challenge.Xp)} XP, so {chosen.Name} (`{chosen.Ref}`) is used.");
     }
 
+    /// <summary>
+    /// <paramref name="name"/> as a monster slug ("vampire-vampire", "werewolf-hybrid"), or null when it cannot be one.
+    /// A slug is the last part of a ref, which a model copies from an earlier result or a "Close SRD names" list; for a
+    /// form the slug is not a name ("Vampire, Vampire Form" keys as "vampire vampire form", the slug as "vampire
+    /// vampire"), so the name lookup missed it and the refusal suggested the very ref the model had half-typed. Tried only
+    /// after the name lookup finds nothing in either edition, so every name keeps its meaning.
+    /// </summary>
+    private static string? BareSlug(string name)
+    {
+        var slug = name.Trim().ToLowerInvariant();
+        return BareSlugPattern().IsMatch(slug) ? slug : null;
+    }
+
+    [GeneratedRegex("^[a-z0-9]+(?:-[a-z0-9]+)+$")]
+    private static partial Regex BareSlugPattern();
+
     // The other edition's stat block for doc: its recorded counterpart (the one answering to the typed name first), or
     // doc itself with a note saying so.
     private static SrdDocument OtherEdition(
@@ -226,18 +319,17 @@ internal static class SrdMonsterLookup
     {
         // Both editions: resolution falls back to the other one, so a close name there is a real answer (2024
         // "Svirfneblin" is close only to 2014's Deep Gnome).
-        var close = editions.Concat(SrdEdition.All.Except(editions))
+        var closeDocs = editions.Concat(SrdEdition.All.Except(editions))
             .SelectMany(e => lookups[e].Suggestions)
             .DistinctBy(d => d.Ref)
             .Take(SrdIndex.MaxSuggestions)
-            .Select(d => $"{d.Name} (`{d.Ref}`)")
             .ToList();
-        var suggestion = close.Count > 0
-            ? $" Close SRD names: {string.Join(", ", close)}; if one is the monster you mean, pass its ref."
+        var suggestion = closeDocs.Count > 0
+            ? $" Close SRD names: {string.Join(", ", closeDocs.Select(d => $"{d.Name} (`{d.Ref}`)"))}; if one is the monster you mean, pass its ref."
             : string.Empty;
         return new DndInputException(
             $"{wording.Where}: no monster in the 2014 or 2024 SRD is named \"{Echo(name)}\".{suggestion} " +
-            wording.NameNotFoundAdvice(JsonText(Echo(name))));
+            wording.NameNotFoundAdvice(JsonText(Echo(name)), closeDocs.Select(d => d.Ref.ToString()).ToList()));
     }
 
     /// <summary>Text safe inside a JSON string in an example: a name with a quote must not break the example the model copies.</summary>
@@ -261,14 +353,18 @@ internal static class SrdMonsterLookup
 /// </param>
 /// <param name="NotAMonsterAdvice">After "ref `…` is a spell, not a monster.": what to give instead.</param>
 /// <param name="RefNotFoundAdvice">The last sentence of a ref-not-found message: the fallback for a monster the SRD lacks.</param>
-/// <param name="NameNotFoundAdvice">The same for a name, given the name as JSON-safe text for an example the model can copy.</param>
+/// <param name="NameNotFoundAdvice">
+/// The same for a name, given the name as JSON-safe text for an example the model can copy, and the refs of the close SRD
+/// names the message lists first (empty when none): an example built on them is one that runs, where the unresolved name
+/// ("liches") would only be refused again.
+/// </param>
 public sealed record MonsterLookupWording(
     string Where,
     string Occasion,
     Func<string, string> OtherEditionUse,
     string NotAMonsterAdvice,
     string RefNotFoundAdvice,
-    Func<string, string> NameNotFoundAdvice);
+    Func<string, IReadOnlyList<string>, string> NameNotFoundAdvice);
 
 /// <summary>The stat block document each edition uses, and the notes a result shows about how they were chosen.</summary>
 internal sealed record MonsterDocuments(IReadOnlyDictionary<string, SrdDocument> ByEdition, IReadOnlyList<string> Notes);

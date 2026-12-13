@@ -51,6 +51,21 @@ public sealed record CombatantRequest
 
     /// <summary>Makes death saves at 0 HP (null: a PC or a sheet-seeded combatant does, anything else does not).</summary>
     public bool? DeathSaves { get; init; }
+
+    /// <summary>A custom combatant's damage resistances (types or "all"; K3), or null.</summary>
+    public IReadOnlyList<string>? Resist { get; init; }
+
+    /// <summary>A custom combatant's damage immunities, or null.</summary>
+    public IReadOnlyList<string>? Immune { get; init; }
+
+    /// <summary>A custom combatant's damage vulnerabilities, or null.</summary>
+    public IReadOnlyList<string>? Vulnerable { get; init; }
+
+    /// <summary>A custom combatant's Challenge Rating (its XP at end), or null.</summary>
+    public Domain.Encounters.ChallengeRating? Cr { get; init; }
+
+    /// <summary>A custom combatant's named limited uses and their counts, or null.</summary>
+    public IReadOnlyDictionary<string, int>? Uses { get; init; }
 }
 
 /// <summary><c>prepare {name, lair?, edition?, combatants?}</c> (contract §6.1): a planned fight, no party added.</summary>
@@ -440,4 +455,11 @@ public sealed record EncounterSimulation(
     FightResume? Resume,
     bool Lair,
     IReadOnlyList<string> Notes,
-    IReadOnlyList<string> Assumptions);
+    IReadOnlyList<string> Assumptions)
+{
+    /// <summary>
+    /// Caveat lines that outrank the run's own (<see cref="TrackerSimulationResult.Caveats"/>); the host puts them first with
+    /// <see cref="TrackerSimulation.LeadCaveats"/>.
+    /// </summary>
+    public IReadOnlyList<string> Caveats { get; init; } = [];
+}

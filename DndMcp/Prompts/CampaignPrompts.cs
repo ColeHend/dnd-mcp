@@ -320,8 +320,10 @@ public sealed class CampaignPrompts
         var perspective = Perspective.Parse(text.StartsWith(CampaignValues.PerspectiveKinds.CharacterPrefix, StringComparison.OrdinalIgnoreCase)
             ? text
             : CampaignValues.PerspectiveKinds.CharacterPrefix + text);
+        // No file here means it was deleted after the campaign row was resolved (a race the prompt tests cannot stage:
+        // CampaignStore.Resolve refuses first), so the answer is the shared no-campaign one.
         using var connection = _campaigns.Database.TryOpenExisting()
-                               ?? throw new DndInputException("There are no campaigns yet. Create one with campaign {\"action\": \"create\"}.");
+                               ?? throw new DndInputException(NoCampaigns.Message);
         new KnowledgeLoader(connection, campaign).Resolve(perspective);
         return perspective.Text;
     }

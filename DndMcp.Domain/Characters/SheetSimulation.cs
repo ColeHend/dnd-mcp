@@ -156,6 +156,11 @@ public static class SheetSimulation
             InitiativeBonus = given.InitiativeBonus ?? entry.InitiativeBonus,
             Position = given.Position ?? entry.Position,
             DeathSaves = given.DeathSaves ?? entry.DeathSaves,
+
+            // How it starts (contract Stage 1, 1.7, 1.13) is the call's alone: the simulator reads it from the entry.
+            CurrentHp = given.CurrentHp,
+            TempHp = given.TempHp,
+            UsesLeft = given.UsesLeft,
         };
 
     // "the sheet's HP 74, AC 12", "the call's level 5, HP 20; the sheet's AC 12": each number as the entry has it, said

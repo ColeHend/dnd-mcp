@@ -101,6 +101,12 @@ public static class EncounterResolver
         {
             Current => $"No combat is running in {campaign.Slug}: start one with combat {{\"action\": \"start\", \"name\": …, \"campaign\": \"{campaign.Slug}\"}}{listing}",
             Last => $"No combat has ended in {campaign.Slug} yet{listing}",
+            // With no encounter at all there is nothing to list, so the refusal says so and gives the start call, as the
+            // current-fight refusal does (B·F7): a model told only "no encounter by that name" guesses other names. The name
+            // is the bare placeholder there too: the typed one may be huge, and a whole name is never cut.
+            _ when all.Count == 0 =>
+                $"encounter \"{WriteBatch.Echo(text)}\": no encounter by that name in {campaign.Slug}, which has no encounters: start one with " +
+                $"combat {{\"action\": \"start\", \"name\": …, \"campaign\": \"{campaign.Slug}\"}}.",
             _ => $"encounter \"{WriteBatch.Echo(text)}\": no encounter by that name in {campaign.Slug}{listing}",
         });
     }

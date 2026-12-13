@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DndMcp.Domain.Core;
 using V = DndMcp.Domain.Features.DslValues;
 
@@ -50,14 +51,72 @@ public static class BuildResolver
 
     /// <summary>
     /// The same, naming items in messages by <paramref name="names"/>: a baseline + feature merge names each item in the
-    /// list the model wrote it in (<see cref="FeatureMerge.MergeWithOrigins"/>).
+    /// list the model wrote it in (<see cref="FeatureMerge.MergeWithOrigins"/>), and its <c>Read as:</c> lines cover only
+    /// the feature's items, named after <paramref name="readAsSubject"/> (default <paramref name="subject"/>): the
+    /// baseline's were said when it was resolved on its own.
     /// </summary>
     internal static IReadOnlyList<ResolvedBuild> Resolve(
-        BuildSpec spec, IReadOnlyList<int>? levels, RulingsSpec? rulings, string subject, BuildUse use, ItemNames names)
+        BuildSpec spec, IReadOnlyList<int>? levels, RulingsSpec? rulings, string subject, BuildUse use, ItemNames names, string? readAsSubject = null)
     {
-        var (compiled, evaluated) = Compile(spec, levels, subject, use, names);
+        ArgumentNullException.ThrowIfNull(spec);
+        var (filled, readAs) = WithOnlyAttackForExtraAttacks(spec, readAsSubject ?? subject, names);
+        var (compiled, evaluated) = Compile(filled, levels, subject, use, names);
         var resolvedRulings = ResolvedRulings.From(rulings);
-        return evaluated.Select(level => ResolveLevel(compiled, level, resolvedRulings)).ToList();
+        return evaluated
+            .Select(level => ResolveLevel(compiled, level, resolvedRulings))
+            .Select(build => readAs.Count == 0 ? build : build with { Notes = [.. readAs, .. build.Notes], InputNotes = readAs })
+            .ToList();
+    }
+
+    /// <summary>
+    /// An extra_attack that names no attack, in a build with exactly one attack, makes that attack (contract Stage 1, 1.5:
+    /// haiku twice wrote Action Surge without one, beside a single Longsword, and lost a call to the refusal). There is
+    /// nothing else it could mean, so it is read so, and a <c>Read as: </c> line, naming the item as the refusal would,
+    /// says so. Only in resolution, which balance_dpr, balance_compare and balance_simulate share (a feature merged into a
+    /// one-attack build too: <see cref="FeatureMerge"/> checks it with the attack filled in); <see cref="Validate"/> (a
+    /// stored sim_profile's check) still refuses, so a stored build always says what it means.
+    /// </summary>
+    private static (BuildSpec Spec, IReadOnlyList<string> ReadAs) WithOnlyAttackForExtraAttacks(BuildSpec spec, string subject, ItemNames names)
+    {
+        if (spec.Preset is not null || OnlyAttack(spec.Attacks) is not { } only || spec.Modifiers is not { Count: > 0 } modifiers ||
+            !modifiers.Any(NamesNoAttack))
+        {
+            return (spec, []);
+        }
+
+        // One line per repair (contract Stage 1 §3.1): in a merged build, a baseline item's line came with the baseline,
+        // and a second one named "variant modifiers item 1" or "feature baseline modifiers item 1" (review F-S2).
+        var readAs = new List<string>();
+        for (var i = 0; i < modifiers.Count; i++)
+        {
+            var reference = ItemRef.Of(new ModifierRef(i + 1, V.Kinds.ExtraAttack, modifiers[i]?.Name));
+            if (NamesNoAttack(modifiers[i]) && !names.FromBaseline(reference))
+            {
+                readAs.Add($"Read as: {subject} {names.One(reference)} names no attack; used its only attack, \"{DslText.Echo(only)}\".");
+            }
+        }
+
+        return (spec with { Modifiers = WithOnlyAttack(modifiers, only) }, readAs);
+    }
+
+    /// <summary>The name of the one attack in <paramref name="attacks"/>, trimmed, or null when there is not exactly one named attack.</summary>
+    internal static string? OnlyAttack(IReadOnlyList<AttackSpec>? attacks) =>
+        attacks is [{ Name: { } only }] && !string.IsNullOrWhiteSpace(only) ? only.Trim() : null;
+
+    /// <summary><paramref name="modifiers"/> with every extra_attack that names no attack making <paramref name="only"/>; the rest as given.</summary>
+    internal static IReadOnlyList<ModifierSpec> WithOnlyAttack(IReadOnlyList<ModifierSpec> modifiers, string only) =>
+        modifiers.Select(m => NamesNoAttack(m) ? WithAttack(m, only) : m).ToList();
+
+    private static bool NamesNoAttack(ModifierSpec? modifier) =>
+        modifier is not null && V.Kinds.Set.TryMatch(modifier.Kind, out var kind) && kind == V.Kinds.ExtraAttack && string.IsNullOrWhiteSpace(modifier.Attack);
+
+    // The modifier with attack set: a copy through its own JSON (the binding options), so every other field, step values
+    // included, is exactly as given.
+    private static ModifierSpec WithAttack(ModifierSpec modifier, string attack)
+    {
+        var json = JsonSerializer.SerializeToNode(modifier, DslJson.Options)!.AsObject();
+        json["attack"] = attack;
+        return json.Deserialize<ModifierSpec>(DslJson.Options)!;
     }
 
     /// <summary>

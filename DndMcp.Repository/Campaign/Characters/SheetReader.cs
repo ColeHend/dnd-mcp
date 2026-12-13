@@ -48,9 +48,13 @@ public sealed class SheetReader
     /// <c>campaign_character get</c>: one character's sheet in the view of <paramref name="perspective"/> (default author),
     /// or, in a DM campaign with no <paramref name="character"/>, every current party member's.
     /// </summary>
+    /// <param name="missingHint">
+    /// For the author view, the sentence an unknown handle's refusal carries (<see cref="CharacterLookup.Resolve"/>): a
+    /// caller with its own way out (the simulator: an archetype entry for a member with no sheet) says so here.
+    /// </param>
     /// <exception cref="DndInputException">A character that names nothing this view may see, an unknown perspective.</exception>
     /// <exception cref="CampaignStoreUnavailableException">campaigns.db, or a sheet in it, cannot be read.</exception>
-    public SheetGetResult Get(CampaignRow campaign, string? character = null, Perspective? perspective = null)
+    public SheetGetResult Get(CampaignRow campaign, string? character = null, Perspective? perspective = null, string? missingHint = null)
     {
         ArgumentNullException.ThrowIfNull(campaign);
         using var connection = ReadConnection.Open(_database);
@@ -60,7 +64,7 @@ public sealed class SheetReader
             return List(scope);
         }
 
-        var entity = scope.IsAuthorView ? AuthorEntity(scope, character) : ViewEntity(scope, character);
+        var entity = scope.IsAuthorView ? AuthorEntity(scope, character, missingHint) : ViewEntity(scope, character);
         var read = Reads(scope, [entity]).Single();
         return new SheetGetResult(campaign.Slug, scope.Who.Perspective.Text, scope.IsAuthorView, false, [read], []);
     }
@@ -291,9 +295,9 @@ public sealed class SheetReader
     }
 
     // The character an author's get names (CharacterLookup's rules: the campaign's own by default in a player campaign).
-    private static EntityState AuthorEntity(ReadScope scope, string? character)
+    private static EntityState AuthorEntity(ReadScope scope, string? character, string? missingHint)
     {
-        var row = CharacterLookup.Resolve(scope.Connection, scope.Campaign, character);
+        var row = CharacterLookup.Resolve(scope.Connection, scope.Campaign, character, missingHint: missingHint);
         scope.LoadEntities([row.Id]);
         return scope.Entity(row.Id) ?? throw new DndInputException($"character {row.Handle} is not readable now.");
     }

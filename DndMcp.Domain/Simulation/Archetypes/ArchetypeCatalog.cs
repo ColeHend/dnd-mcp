@@ -33,6 +33,9 @@ public static class ArchetypeCatalog
 
     private static readonly DslValueSet Set = new("archetype", Names);
 
+    /// <summary>The archetype names as a value set, for the simulator's reading of a name in extra quotes.</summary>
+    internal static DslValueSet Values => Set;
+
     private static readonly Lazy<IReadOnlyDictionary<(string Name, string Edition), ArchetypeDefinition>> Definitions = new(CreateDefinitions);
 
     /// <summary>"fighter, barbarian, …, bard": the names as a message or a tool description lists them.</summary>
@@ -43,10 +46,10 @@ public static class ArchetypeCatalog
     /// <see cref="ArchetypeMember.Summary"/>.
     /// </summary>
     public const string SharedRules =
-        "Party archetypes: subclass-free class builds; standard array with +2 to the primary ability and +1 to the second, " +
-        "ASIs in a fixed order (+1/+1, primary to 20, then the second); HP = the hit die's maximum at level 1, then its " +
-        "average, plus Con each level; armour: starting kit at 1-4, the best up to 500 gp at 5-10, any mundane armour from " +
-        "11; no feats, species traits or magic items except a +1 weapon from 11; spells at their own level (no upcasting).";
+        "Party archetypes: no subclass, feats, species traits or magic items (but a +1 weapon from 11); standard array, +2 " +
+        "primary and +1 second, fixed ASIs (+1/+1, primary to 20, then second); HP: hit die maximum at 1, then average, plus " +
+        "Con; armour: starting kit at 1-4, the best up to 500 gp at 5-10, any mundane from 11; spells at their own level " +
+        "(no upcasting).";
 
     /// <summary>An example a refusal gives.</summary>
     public const string Example = "{\"archetype\": \"cleric\", \"level\": 5, \"edition\": \"2024\"}";
@@ -63,11 +66,32 @@ public static class ArchetypeCatalog
     /// The refusal for a name that is not an archetype: names it and lists every archetype with an example. It has no
     /// item prefix, so a caller can add its own ("party item 2: …").
     /// </summary>
-    public static string Refusal(string? archetype) =>
-        string.IsNullOrWhiteSpace(archetype)
-            ? $"archetype is empty; archetypes are {NamesList} (subclass-free, levels 1-20, editions 2014 and 2024), e.g. {Example}."
-            : $"archetype \"{DslText.Echo(archetype)}\" is not a party archetype; archetypes are {NamesList} (subclass-free, " +
-              $"levels 1-20, editions 2014 and 2024), e.g. {Example}.";
+    /// <remarks>
+    /// A subclass (B·R2–R5, Stage 1 decision D3) is still refused, but the refusal names its class, says what the plain
+    /// archetype leaves out and how to model the subclass instead: models that built the subclass features by hand got a
+    /// better answer than a bare archetype. A name with one class word in it ("human fighter") or a near spelling
+    /// ("figther") is offered that class.
+    /// </remarks>
+    public static string Refusal(string? archetype)
+    {
+        if (string.IsNullOrWhiteSpace(archetype))
+        {
+            return $"archetype is empty; archetypes are {NamesList} (subclass-free, levels 1-20, editions 2014 and 2024), e.g. {Example}.";
+        }
+
+        var named = ArchetypeSubclasses.ClassIn(archetype);
+        if (ArchetypeSubclasses.Find(archetype) is { } subclass && (named is null || named == subclass.Class))
+        {
+            return $"archetype \"{DslText.Echo(archetype)}\" names a {subclass.Class} subclass ({subclass.Subclass}), and archetypes are subclass-free: " +
+                   $"\"archetype\": \"{subclass.Class}\" plays a plain {subclass.Class}, leaving out the {subclass.Subclass} features, feats, " +
+                   "species traits and magic items (it gets only a +1 weapon, from level 11). To include those features, give a build instead (as balance_dpr takes " +
+                   $"it, with hp and ac): the {subclass.Class}'s attacks plus a modifier for each feature, and say which you modelled.";
+        }
+
+        var nearest = named ?? SimulationInput.Nearest(Names, SimulationInput.Key(archetype));
+        return $"archetype \"{DslText.Echo(archetype)}\" is not a party archetype{(nearest is null ? string.Empty : $" (did you mean {nearest}?)")}; " +
+               $"archetypes are {NamesList} (subclass-free, levels 1-20, editions 2014 and 2024), e.g. {Example}.";
+    }
 
     /// <summary>
     /// The archetype at a level and edition. Every problem (unknown name, missing or out-of-range level, unknown edition)
@@ -228,9 +252,12 @@ public static class ArchetypeCatalog
                 "No feats, species traits or magic items except a +1 weapon from level 11 for weapon users.",
             ],
             Summary = $"{definition.Title} ({definition.Edition}) level {Number(level)}: {definition.Routine}. " +
-                      string.Join(" ", definition.Notes.Where(n => n != ArchetypeParts.NoUpcasting)),
+                      string.Join(" ", definition.Notes.Where(n => n.StartsWith(NotModelled, StringComparison.Ordinal))),
         };
     }
+
+    // The note every definition ends with: what the class has that the archetype leaves out (Summary keeps it).
+    private const string NotModelled = "Not modelled: ";
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 

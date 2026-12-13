@@ -174,7 +174,7 @@ public sealed class PartyArchetypesTests
     }
 
     [Theory]
-    [InlineData("necromancer", 5, null, "party item 1 (necromancer): archetype \"necromancer\" is not a party archetype; archetypes are fighter, barbarian, paladin, ranger, rogue, monk, cleric, druid, wizard, sorcerer, warlock, bard")]
+    [InlineData("gunslinger", 5, null, "party item 1 (gunslinger): archetype \"gunslinger\" is not a party archetype; archetypes are fighter, barbarian, paladin, ranger, rogue, monk, cleric, druid, wizard, sorcerer, warlock, bard")]
     [InlineData("fighter", 21, null, "party item 1 (fighter): level 21 is not a character level; archetypes exist at levels 1-20.")]
     [InlineData("fighter", 5, "3.5", "party item 1 (fighter): edition \"3.5\" is not an edition; give \"2014\" or \"2024\" (left out: the fight's edition; else, with a 2014 or 2024 campaign active, the first party entry's, else the campaign's; else \"2024\").")]
     public void Refusals_NameTheItemAndSayWhatIsAccepted(string archetype, int level, string? edition, string expected)
@@ -208,7 +208,11 @@ public sealed class PartyArchetypesTests
             Assert.StartsWith($"{char.ToUpperInvariant(name[0])}{name[1..]} ({edition}) level {level}: ", summary);
             Assert.DoesNotContain(ArchetypeParts.NoUpcasting, summary, StringComparison.Ordinal);
             Assert.DoesNotContain("\n", summary, StringComparison.Ordinal);
-            Assert.InRange(summary.Length, 100, 700); // a four-archetype party adds under 3,000 characters to the report
+
+            // Stage 1, 1.4 (D13): the routine and what is left out, without the notes that only explain the routine's
+            // mechanics, so a four-archetype party adds about 1,000 characters to the report rather than 1,900.
+            Assert.Matches(@"\. Not modelled: [^.]+(\.|…\)[^.]*\.)$", summary);
+            Assert.InRange(summary.Length, 100, 400);
         }
     }
 

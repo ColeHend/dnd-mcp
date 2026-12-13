@@ -13,6 +13,7 @@ Claude Code and Claude Desktop launch it over stdio.
 | Monte Carlo combat simulation | Done (Phase 5): `balance_simulate` (a party of class archetypes, feature-DSL builds or SRD monsters against SRD monsters or builds, fought 10,000 times with the dice rolled: win, defeat, draw and death odds with 95% intervals, rounds, per-combatant damage and resources, a replay of any fight, a paired comparison with and without a feature, reproducible by seed), `rules_get` format `combatant` (a monster as the simulator reads it), plus the `rules://tables/monster-stats-by-cr-empirical` resource |
 | Campaign tracking (SQLite: who knows what, sessions, undo) | Done (Phase 6): `campaign`, `campaign_search`, `campaign_get`, `campaign_write`, `campaign_knowledge`, `campaign_session` and `campaign_history` over one local `campaigns.db` (people, places, quests, secrets and facts with their provenance; what each character, the party and the table know, and under which names; reads from a character's perspective that show only what they know; reveal gates and forbidden words; sessions with a live log and an end-of-session checklist; every write one undoable batch; entries as they stood after any session), six prompts, the `campaign://` resources, `dice_roll` logging to a live session, the rules, encounter and balance tools defaulting to the active campaign's ruleset, and the `backup` and `restore` commands |
 | Character sheets and live combat tracking | Done (Phase 7): `campaign_character` (a campaign character's sheet: HP and temporary HP, spell slots and Pact Magic, resources, conditions and exhaustion, death saves, short and long rests with Hit Dice, level-ups, XP, inventory and coins, and the build the simulator fights it with; every change out of a fight one undoable batch) and `combat` (a live fight: initiative, turns and rounds, damage with resistances, healing, conditions and their durations, concentration saves, legendary actions, death saves, reminders that carry the call resolving them, a board for the players; `end` writes the sheets back as one undoable batch, with XP, loot and coins), `balance_simulate` fighting a stored fight or resuming the live one and playing characters from their sheets, `encounter_difficulty` with the campaign's party, the `campaign://<slug>/party` and `/combat/current` resources, and the `rules://tables/character-advancement` table |
+| Simulator usability (0.7.1) | Done (simulator Stage 1): `balance_simulate` says it needs no campaign (class and level are enough) and so does the no-campaign answer of every campaign tool; entries take a starting state (`current_hp`, `temp_hp`, `uses_left`); results lead with "a party member dies or is left dying", say who starts how, and carry up to three `Caveat:` lines; inputs a model often gets slightly wrong are repaired with a `Read as:` line ("Ogre x3", a list sent as a JSON string, a 2014 name in a 2024 fight) or refused with "did you mean"; the work-limit refusal names the largest count that fits; an unknown monster's refusal offers a build that runs; custom `combat` combatants take resistances, immunities, vulnerabilities, a CR and limited uses, and `balance_simulate` runs those with a CR; a creature that wakes from sleep is no longer counted as defeated; a condition's source is no longer guessed where none is needed; the log names each call's argument keys; the handshake says what a blocked tool means |
 | Markdown export and import (an Obsidian vault, a player-safe export, the PWA's campaign bundles) | Phase 8 |
 
 The design, decisions and phase plan are in [PLAN.md](PLAN.md).
@@ -25,10 +26,10 @@ The design, decisions and phase plan are in [PLAN.md](PLAN.md).
 | `rules_get` | One SRD entry in full by ref or name, or both editions side by side; format `combatant` shows a monster as the simulator reads it; also the rules tables and the attribution. |
 | `dice_roll` | A roll made for the user, with every die shown. While a campaign session is live the roll is logged to it; `secret` marks a roll behind the DM's screen. |
 | `dice_odds` | Exact probabilities for a dice expression. |
-| `encounter_difficulty` | How hard a fight is for a party, by the 2014 DMG method, the 2024 XP budget, or both; `party: "campaign"` takes the levels from the campaign's current party sheets. |
+| `encounter_difficulty` | How hard a fight is for a party, by the 2014 DMG method, the 2024 XP budget, or both; `party: "campaign"` takes the levels from the campaign's current party sheets. A count in a monster's name ("Ogre x3", "3 ogres") is read as its count, and a plural name ("ogres") as its singular, each with a `Read as:` line; give `count` for more than one. |
 | `balance_dpr` | A build's damage per round, computed exactly over every die outcome (not simulated). |
 | `balance_compare` | What a homebrew feature adds to a baseline build, in damage and in character levels. |
-| `balance_simulate` | Who wins a whole fight, how often, and at what cost: a Monte Carlo simulation of a party against enemies, of a fight stored in a campaign (`encounter`), or of the live fight from where it stands (`from_state`); a party member can be a campaign character played from its sheet. Read-only: it writes nothing. |
+| `balance_simulate` | Who wins a whole fight, how often, and at what cost: a Monte Carlo simulation of a party against enemies (no campaign needed: a class and a level per member are enough), of a fight stored in a campaign (`encounter`), or of the live fight from where it stands (`from_state`); a party member can be a campaign character played from its sheet. Read-only: it writes nothing. |
 | `campaign` | Your campaigns: create one (you play in it or you run it; 2014, 2024 or mixed rules), choose the one the other tools use, change its record, or see where things stand. |
 | `campaign_search` | What a campaign holds, found by words or listed by kind, status and tag, as one perspective sees it: a character's view finds only what they know, under the names they know. |
 | `campaign_get` | Up to ten entries in full (people, places, quests, secrets, facts, sessions), with their relations, facts, who knows them and their history. |
@@ -93,7 +94,12 @@ and the limited resources it spends. Each side is a list of entries, each exactl
   sheet then needs a level, AC and maximum HP), else the archetype of its main class at its total level; a sheet with no
   classes, or whose class has no archetype (an artificer), needs a `sim_profile`, and is refused as an entry (an
   encounter run leaves that member out and says so). It starts at the sheet's maximum HP (less any reduction), not its
-  current HP, with the sheet's AC and save proficiencies.
+  current HP, unless the entry gives `current_hp` (`{"character": "character:torch", "current_hp": 10}` starts Torch at
+  10 of 44 HP), with the sheet's AC and save proficiencies. A character with no sheet, or a handle that names nobody, is
+  refused with an archetype entry to use in its place (`{"archetype": "fighter", "level": 5}`).
+
+None of this needs a campaign: archetype, monster and build entries are a complete call, and the smallest is
+`{"party": [{"archetype": "fighter", "level": 5}], "enemies": [{"monster": "ogre"}]}`. A larger one:
 
 ```json
 {"party": [{"archetype": "fighter", "level": 5, "count": 2}, {"archetype": "cleric", "level": 5},
@@ -101,10 +107,65 @@ and the limited resources it spends. Each side is a list of entries, each exactl
  "enemies": [{"monster": "ogre", "count": 3}], "seed": 42}
 ```
 
+Every combatant starts at full HP with every resource, as in a fresh fight after a long rest, unless an entry of count 1
+says otherwise, which is how to ask "who wins from here?" about a fight the tracker does not hold:
+
+- `current_hp` (0 to the maximum) and `temp_hp`. `hp` stays the maximum, and healing restores up to it. An archetype
+  given an `hp` below its own maximum and no `current_hp` runs with `hp` as its maximum and a `Read as:` line saying to
+  send `current_hp` instead if that number is the HP left. When the user's maximum really differs from the archetype's
+  (a sheet's), give both: `{"archetype": "fighter", "level": 5, "hp": 44, "current_hp": 20}`.
+- `uses_left`, by name: `"slot:3"` for an archetype's 3rd-level slots left (from its class table at its level; a
+  warlock's pact slots at the pact level), a feature such as `"Action Surge"` or `"Divine Smite"`, or a monster's
+  limited action (`"Fire Breath": 0`: starts spent; its recharge is rolled as usual). Give a slot key or the spell use
+  it pays for (`"Fireball"`), not both. A key the entry does not have is refused with the entry's keys and their counts
+  (`"Fireball" (2, paid from slot:3), "slot:1" (4), …`); something the simulation does not count, such as a
+  barbarian's Rage or a build's slots, is refused with "leave uses_left out".
+
+The result then says who starts how (`Starting state from the entries: Fighter at 20 of 49 HP; Wizard at 10 of 37 HP,
+with 5 temporary HP, with uses left slot:3 0 → Fireball 0 uses. …`) and its table shows each one's HP at start.
+
+The headline reads "**The party wins X%**", then "A party member dies or is left dying: X% · dies Y% · left dying Z%"
+(each with its 95% interval), then "Party defeated (every PC at 0 HP: a TPK unless the enemies leave)". A fight stops
+once a side has nobody above 0 HP, and the dying's death saves are not rolled, so the dies-or-dying figure is the risk
+to quote; a `compare` table leads its death rows with it whenever anyone was left dying. Up to three `Caveat:` lines
+under the headline flag where the simulator is known to be off: a member who cannot hurt an enemy (named, with the
+immunity) or has only one option that does, casters past their 3rd-level spells (full casters and the warlock from
+level 9, the paladin and ranger from 13), a wizard, sorcerer or druid before level 5, and more than two enemies per
+party member.
+
+Inputs a model often gets slightly wrong are read as meant, each with a `Read as:` line at the top of the result's
+Notes: a count in a monster's name ("Ogre x3", "3 ogres", "2 liches"; a different `count` beside it is refused), a
+plural with no number (`"ogres"`, `"liches"`, `"Pegasi"`; read as its singular, here and in `encounter_difficulty`,
+keeping `count`, else as one, which the line says: give `count` for more; an SRD name that is itself plural, Swarm of
+Bats, is used as written), a value in extra quotes, a 2014 name in a 2024 fight or the other way round ("Goblin" → the
+2024 Goblin Warrior, "Thug" → Tough), a name the fight's edition lacks ("Orc" in a 2024 fight → the 2014 Orc stat block,
+"the 2024 SRD has none"; "the entry's edition" when the entry gives its own `edition`), a ref from the other edition, an
+`extra_attack` that names no attack in a build with one attack (also in `balance_dpr` and `balance_compare`), and
+`precision` given with `iterations`. A monster's slug works as its name (`vampire-vampire`, here, in
+`encounter_difficulty` and in a `balance_dpr` target; not in `rules_get`: pass the ref there). Other mistakes are
+refused with the fix: an unknown value names the nearest one (`surprise "players" is not a surprise (did you mean
+party?)`, `edition "2024 rules"` → 2024); a subclass given as an archetype ("battle master") names its class and what
+the plain archetype leaves out, and suggests a build for the subclass features; a run over the work limit names the
+largest `iterations` that fits ("At most 90,900 fights fit: 11 combatants at round cap 20"), or with `precision` a round
+cap that fits. A monster the SRD lacks is refused with its close SRD names and refs when there are any (pass the ref,
+e.g. `2024/monster/dire-wolf` for "direwolfs"); when there are none, the refusal ends with a build entry that runs as
+given, sized as a typical monster of the entry's level as CR (else of its `hp`, else CR 5), whose numbers are to be
+changed to the creature's own.
+
 With `encounter` a fight stored in a campaign is the two sides (`"current"`, the one running now; `"last"`, the last one
-ended; or a stored fight's name, planned, running or ended; a planned fight with no party in it yet fights the campaign's
-current party), and `from_state: true` (once initiative is rolled) resumes the running fight from its hit points, slots,
-conditions, concentration and turn, so "who wins from here?" has an answer mid-fight. Neither writes anything.
+ended; or a stored fight's name, planned, running or ended; a planned fight is fought as `combat start` would seat it:
+its own combatants plus every current party member not in it yet (start's `add_party`, on unless the start call gives
+`add_party: false`), named in a note; a member with no sheet is left out with the fix and the archetype way out), and
+`from_state: true` (once initiative is rolled) resumes the running fight from its hit points, slots, conditions,
+concentration and turn, so "who wins from here?" has an answer mid-fight. Neither writes anything. A custom combatant (a
+name with no SRD monster or sheet behind it) that has a `cr` runs as a typical creature of that CR (the to-hit and
+damage of the not-found template above), with its own HP and AC (else the typical ones) and its resistances; its
+immunities and vulnerabilities are not simulated, and a note says so. One with no `cr` is left out, and the note gives
+the `combat` `set` call that gives it one, or says to give it in the call's party or enemies as a build. Under
+`from_state`, an enemy asleep above 0 HP (unconscious from a condition, which the tracker counts as defeated) is left
+out: the notes name it with the call that wakes it, and a caveat says the odds assume it never wakes. If it can wake
+during the fight, remove `unconscious` first or simulate without `from_state`. A party member asleep from a condition
+stays asleep until its save or its duration ends, since the simulator has no sleep that ends on damage.
 
 Monsters use greedy expected-damage tactics; there is no grid (a front line and a back line per side), no lair actions
 (a stored fight in a lair uses the in-lair legendary action and Legendary Resistance counts), no fleeing and no morale,
@@ -115,8 +176,12 @@ difference, which resolves far smaller changes than two separate runs.
 
 **Campaigns.** One `campaigns.db` holds every campaign, each a player campaign (you play one character in it) or a DM
 campaign (you run it). Every campaign tool takes `campaign` (a slug); left out, it is the one chosen in this session
-(with `campaign` `use` or `create`, or a `campaign_session` `start` or `end` that names its campaign), else the last one
-chosen with `use` or `create`, else the only one. `campaign` `list` shows each player campaign's character handle (the
+(with `campaign` `use` or `create`, a `combat` `start` that names a campaign, or a `campaign_session` `start` or `end`
+that names its campaign), else the last one chosen with `use` or `create`, else the only one. Any other call that names
+a campaign uses it for that call only. With no campaign at all, every campaign tool (and `balance_simulate` given a
+`character` or `encounter`) answers `There are no campaigns yet. Create one with campaign {…}. Fight odds, encounter
+difficulty and DPR need no campaign: e.g. balance_simulate with {"archetype": "fighter", "level": 5}
+entries.` `campaign` `list` shows each player campaign's character handle (the
 `character:<slug>` its perspective takes). A campaign holds entities (characters,
 locations, factions, items, quests, threads, questions, secrets, beats, clocks, sessions and more), the relations between
 them, and facts, each with who knows it and how (knows, suspects, believes, heard, met, unaware, …), the session they
@@ -155,10 +220,29 @@ one public line: a current party member's name as that view knows it, level, cla
 conditions, nothing more; other characters read as having no sheet.
 
 `combat` runs a fight at the table. `start` adds the current party, played from their sheets, and `add` brings in SRD
-monsters by name (their stat blocks snapshotted), campaign characters and anything else by name with its HP and AC. Each
+monsters by name (their stat blocks snapshotted), campaign characters and anything else by name with its HP and AC. Such
+a custom combatant also takes `resist`, `immune` and `vulnerable` (damage types, or `"all"`), applied by the damage path
+as a stat block's are (`10 fire ½ (resistant) → 5 + 10 cold ×2 (vulnerable) → 20 + 10 poison ×0 (immune) → 0`);
+a `cr` (`"1/2"` or a number), which gives its XP at `end` and lets `balance_simulate` run it; and limited `uses`
+(`{"Stay Up, Soldier!": 2}`, 1 to 99 each), spent with `use` and refused past the maximum. `set` changes them (`[]`
+clears a list); on an SRD monster or a sheet character they are refused with another way to the same effect. Each
 step (`initiative`, `next`, `damage`, `heal`, `condition`, `concentration`, `use`, `legendary`, `death_save`, …) answers
 with what changed, the initiative table and the reminders it raised: a concentration save and its DC, a condition
 ending, a save to repeat, a legendary action reset, a creature dropping or dying, each with the call that resolves it.
+A hit that leaves an unconscious or paralyzed creature alive adds "a hit from within 5 ft is a Critical Hit"; one that
+kills it does not.
+
+A condition's `source` is the creature that imposes it. Left out, it is the creature whose turn it is only where a
+source is needed (charmed, frightened, grappled and a restrained sent with it, a duration that ends on the source's
+turn, concentration or an escape), and the result says so with the reason (`Source assumed: Hero, whose turn it is, for
+grappled (it needs a source); …`). When the turn-holder adds an effect to itself alone (Rage, Shield), it is the source,
+and the result simply names it, with no such line (`Hero: shield (Hero), …`). Charmed, frightened, grappled or an
+until-escape duration on the turn-holder itself, with no source, is refused with a question naming what is missing ("who
+frightens Hero?"), and a concentration duration whose assumed source is not concentrating names who is. A creature put
+to sleep (unconscious above 0 HP) is struck out as defeated and skipped by `next`, but still gets its save prompt at the
+end of the turn it skips; damage does not wake it, so when damage leaves it asleep the result prints the call that
+removes the condition, for a sleep that ends on damage (the Sleep spell). However the condition ends, the creature is
+back in the fight and no longer defeated.
 
 The server rolls only what a call does not give (initiative, damage and healing dice, concentration and death saves,
 rolled hit points) and logs those rolls with the fight. A roll belongs to the creature it is rolled for: a damage roll
@@ -202,6 +286,21 @@ are single words, and the draft or notes it works on come from the conversation.
 shows it. The rules tables include `rules://tables/character-advancement` (XP and proficiency bonus by level, the same
 in both editions). The tools reach everything the resources show.
 
+**Arguments.** A tool refuses an argument or field it does not take, and names the one it most likely meant
+(`argument 'party' item 1 has unknown field 'cuont' (did you mean 'count'?)`, `('monster' is already given: remove
+'type')`), else lists the valid ones; it never quietly ignores one. Three shapes are repaired instead, for every tool:
+an array or object sent as a JSON string (only where the schema takes an array or object, never in a text field), one
+object where a list goes, and `"true"` or `"false"` where a boolean goes. Each repair adds a line at the end of the
+result, on success and refusal alike (`Read as: argument 'party' was a JSON string; read it as the array it holds.`; at
+most five, then `Read as: … and N more.`). These lines count toward the result's size limit (24,000 characters for
+`balance_simulate`, the campaign tools and `combat`; 32,000 for `rules_get`): a result cut to fit keeps its own cut note
+before them, and one that had to be cut to make room ends with `*[Cut to make room for the Read as lines below: N more
+characters not shown.]*`. The argument checks' own refusals (an unknown argument or field, a missing required
+argument, or a value of the wrong type) show a control character they quote as an escape (`\n`, `\u0000`); other
+refusals do not always escape it. In `balance_simulate` those refusals end at the problem (an unknown name with no
+close match lists the bare argument or field names); in the other tools they end with `<tool> accepts:` and every
+argument with its type.
+
 ## Install for Claude Code
 
 ```bash
@@ -213,6 +312,20 @@ claude mcp list        # dnd should show as connected
 ```
 
 Register a **published binary**, not `dotnet run`: build output on stdout corrupts the MCP stream.
+If `claude mcp list` shows dnd connected but a session lacks some of its tools, look for a deny rule (`/permissions`)
+or a `--disallowedTools` flag: a client can hide single tools.
+
+**The skill.** `skill/dnd-mcp` is a Claude skill that teaches a model how to use these tools well: the call order for
+a table night, which tool takes a hit in the middle of a fight, perspectives, `dry_run` and undo, that a simulated fight
+needs no campaign, and what the rules data lacks. It is a plugin folder in the same layout as an uploaded skill. Install it one
+way, not both, so that no client loads two versions of it:
+
+- Upload it to claude.ai, which syncs it into Claude Code and Claude Desktop's agent mode. The zip holds the skill
+  folder itself: `cd skill/dnd-mcp/skills && rm -f ~/dnd-mcp.zip && zip -r ~/dnd-mcp.zip dnd-mcp` (a fresh zip, so a
+  renamed or deleted file does not linger in it). After an edit, upload the new zip in place of the old one.
+- Or copy `skill/dnd-mcp/skills/dnd-mcp` to `~/.claude/skills/dnd-mcp`, for Claude Code only.
+
+SKILL.md's "Written for dnd-mcp … (skill revision …)" line says which version a client has loaded.
 
 The publish directory holds the executable **and a `content/` directory** (the vendored SRD data, the 2024 Rules
 Glossary, the licences and the monster and spell overrides the simulator reads). The server reads `content/` from beside the executable, so copy or move the whole
@@ -222,11 +335,21 @@ directory, never the binary alone. To check an install, and to build the rules i
 ~/.local/share/dnd-mcp/bin/DndMcp srd-build     # exit 0 and a summary; the reason on stderr and exit 1 if broken
 ```
 
-To upgrade, publish into an empty directory (delete `~/.local/share/dnd-mcp/bin` first): `dotnet publish` never
-removes files an older version left behind. Then restart every Claude session that was running: a new version may
-migrate `campaigns.db` the first time it opens it (0.7.0 adds the tables for sheets and fights, after a pre-migration
-backup), and an older server still running refuses the migrated file (a 0.6.0 process says a newer version of dnd-mcp
-wrote it, and changes nothing) until it is restarted.
+To upgrade, first quit everything that runs the server: every Claude Code session, and Claude Desktop with its tray
+icon. A running server reads files from `content/` as it needs them, so one still running when that directory is
+deleted can fail its next simulation; and an older server still running refuses a `campaigns.db` the new version has
+migrated (a 0.6.0 process says a newer version of dnd-mcp wrote it, and changes nothing). Then delete
+`~/.local/share/dnd-mcp/bin` and publish into the empty directory (`dotnet publish` never removes files an older
+version left behind), run `srd-build` to check the install, and start Claude again. The new version may migrate
+`campaigns.db` the first time it opens it (0.7.0 adds the tables for sheets and fights, after a pre-migration backup;
+0.7.1 changes no table).
+
+Going back from 0.7.1 to 0.7.0: a fight holding a custom combatant with stats (`resist`, `immune`, `vulnerable` or `cr`)
+cannot be read by 0.7.0, which says the value was written by something else or the file is damaged, and offers to
+discard the fight or restore a backup. Do neither unless you mean to: the file is not damaged, and 0.7.1 reads the
+fight again. Other campaign calls, and fights in other campaigns, still work in 0.7.0. From 0.7.1 on, a stored stat
+block value this build cannot read (a snapshot or custom stats of any shape) is reported as possibly written by a newer
+build, with "restoring a backup is not needed".
 
 The rules index (`srd.db`) is a disposable cache in `$DND_MCP_CACHE_DIR`, else `$XDG_CACHE_HOME/dnd-mcp`, else
 `~/.cache/dnd-mcp`. Set `DND_MCP_CACHE_DIR` to an absolute path: MCP configs are JSON, which expands nothing, so the
@@ -271,7 +394,58 @@ cannot know the name it was registered under) and tells the model they are the t
 so `/mcp__dnd-dev__session_recap` asks for the dev server's tools. With both servers connected the bare names match both,
 and only that sentence steers the model: check which server's tools it calls, or connect one of the two at a time.
 
-Server logs go to stderr; `claude --debug=mcp` captures them.
+Server logs go to stderr; `claude --debug=mcp` captures them. Each tool call logs one line naming its argument keys,
+never their values (`Tool call "balance_simulate" argument keys: party, enemies`, category `DndMcp.ToolCalls`), beside
+the SDK's own line for the outcome (`"balance_simulate" completed. IsError = False.`). A refused call (a wrong or
+unknown argument, an unknown name) goes back to the model as the error result; the log gets only its keys and
+`IsError = True`, never the refusal's text. A campaigns.db or rules-index problem, and a failure the server did not
+expect, are still logged by the SDK.
+
+## Install for Claude Desktop
+
+Publish the server as in Install for Claude Code, then add it to Claude Desktop's config file. That publish targets
+Linux (`-r linux-x64`); on macOS or Windows, use that platform's runtime identifier (such as `osx-arm64` or `win-x64`,
+untested) and point Desktop at the executable it writes. Quit Desktop fully before editing the file, including its tray
+icon: Desktop keeps its own settings in the same file and rewrites it while it runs, so an edit made while it is open
+can be lost.
+
+| OS | Config file | Server log |
+|---|---|---|
+| Linux | `~/.config/Claude/claude_desktop_config.json` | `~/.config/Claude/logs/mcp-server-dnd.log` |
+| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` | `~/Library/Logs/Claude/mcp-server-dnd.log` |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` | `%APPDATA%\Claude\logs\mcp-server-dnd.log` |
+
+Add a `dnd` entry to `mcpServers`, keeping everything else the file holds. Give the published binary's absolute path:
+the file is JSON, so `~` is not expanded.
+
+```json
+{
+  "mcpServers": {
+    "dnd": { "command": "/home/you/.local/share/dnd-mcp/bin/DndMcp" }
+  }
+}
+```
+
+Relaunch Desktop and check that the file still holds the entry. The server log should gain a `Server (dnd …)` line
+naming the version you published. In a new chat, ask for a simulation (four level 5 characters against two owlbears),
+then look for a `"balance_simulate" completed` line in the log (from 0.7.1, after a `Tool call "balance_simulate"
+argument keys: …` line naming what the call sent). That line, not a seed or a 95% interval in the answer, shows the
+server ran it: a model without the tool may run a simulation of its own and quote both.
+
+If the server log shows the server connected but the chat says none or only some of the dnd tools reached it, the rest
+are blocked in Desktop's tool settings, not missing from the server. Open dnd's permissions in Desktop's Settings and
+allow the blocked tools, then start a new chat: a chat keeps the tool list it started with, so one begun while tools
+were blocked still lacks them after you allow them. The setting is kept per tool, so a tool that a release adds can
+arrive allowed while older ones stay blocked; if exactly the newest tools are missing, check first that the
+`Server (dnd …)` line names the version you published. From 0.7.1 the server's handshake tells the model the same:
+a tool missing from its list is blocked in the client, to be allowed in its tool settings before a new chat.
+
+Point Desktop at the published binary, never at `dotnet run`. `dotnet run` runs whatever build the source tree holds,
+which may be older or newer than the installed server, against your real `campaigns.db` unless the entry also sets
+the development environment shown above; without `--no-build` it builds first, and build output on stdout corrupts
+the MCP stream. With the same binary and no `env`, Desktop and Claude Code share `campaigns.db` and `srd.db`: upgrade
+both together, in the order under Install for Claude Code. Desktop's agent mode gets the skill from the claude.ai
+upload; a hand copy in `~/.claude/skills` reaches Claude Code only.
 
 ## Build and test
 

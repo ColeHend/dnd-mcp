@@ -160,7 +160,9 @@ public static class Simulator
 
     /// <summary>
     /// Refuses a run whose fights would pass <see cref="SimulationLimits.WorkBudget"/>: its iterations, or in precision
-    /// mode its first batch, the least it runs (<see cref="PrecisionFights"/> stops the rest at the budget).
+    /// mode its first batch, the least it runs (<see cref="PrecisionFights"/> stops the rest at the budget). The refusal
+    /// names what fits (Stage 1 decision D1 A): the most fights at this size, or in precision mode the highest round cap at
+    /// which the first batch fits. Told only "lower iterations", haiku retried blind (P09).
     /// </summary>
     private static void CheckBudget(PreparedRun run)
     {
@@ -172,13 +174,40 @@ public static class Simulator
         }
 
         var compare = run.Variant is null ? "" : " × 2 (compare)";
-        var reduce = run.Precision is null
-            ? "Lower iterations, the round cap (most fights end well before 20 rounds) or the number of combatants."
-            : FormattableString.Invariant(
-                $"Lower the round cap (most fights end well before 20 rounds) or the number of combatants, or give fewer iterations instead of precision (it runs at least one batch of {SimulationLimits.PrecisionBatch:N0} fights).");
+        var size = FormattableString.Invariant($"{run.Combatants} combatants at round cap {run.Setup.RoundCap}{(run.Variant is null ? "" : " with compare")}");
+        string reduce;
+        if (run.Precision is null)
+        {
+            reduce = FormattableString.Invariant(
+                $"At most {MaxFights(run):N0} fights fit: {size}. Give iterations {MaxFights(run):N0} or fewer, or lower the round cap (most fights end well before 20 rounds) or the number of combatants.");
+        }
+        else
+        {
+            var roundCap = MaxRoundCap(run, SimulationLimits.PrecisionBatch);
+            reduce = roundCap >= 1
+                ? FormattableString.Invariant(
+                    $"Precision runs at least one batch of {SimulationLimits.PrecisionBatch:N0} fights, which fits at round cap {roundCap} or lower ({run.Combatants} combatants{(run.Variant is null ? "" : " with compare")}): give round_cap {roundCap} (most fights end well before 20 rounds), or iterations {MaxFights(run):N0} or fewer instead of precision.")
+                : FormattableString.Invariant(
+                    $"Precision runs at least one batch of {SimulationLimits.PrecisionBatch:N0} fights, which no round cap fits at this size: give iterations {MaxFights(run):N0} or fewer instead of precision, or lower the number of combatants.");
+        }
+
         throw new DndInputException(FormattableString.Invariant(
             $"this simulation is too large: {fights:N0} fights × {run.Combatants} combatants × round cap {run.Setup.RoundCap}{compare} = {work:N0}, over the limit of {SimulationLimits.WorkBudget:N0}. {reduce}"));
     }
+
+    /// <summary>
+    /// The most fights that fit <see cref="SimulationLimits.WorkBudget"/> at this run's size, rounded down to a hundred
+    /// (a number a model can copy; 90,909 reads as a miscount), at least 1.
+    /// </summary>
+    internal static int MaxFights(PreparedRun run)
+    {
+        var fit = SimulationLimits.WorkBudget / FightWork(run);
+        return (int)Math.Max(1, fit >= 100 ? fit / 100 * 100 : fit);
+    }
+
+    /// <summary>The highest round cap at which <paramref name="fights"/> fights of this run fit the budget, or 0 when none does.</summary>
+    private static int MaxRoundCap(PreparedRun run, int fights) =>
+        (int)Math.Min(SimulationLimits.MaxRoundCap, SimulationLimits.WorkBudget / ((long)fights * run.Combatants * (run.Variant is null ? 1 : 2)));
 
     private sealed class Worker(PreparedRun run)
     {
@@ -305,6 +334,9 @@ public static class Simulator
                 BaselineAnyDying = SimulationStatistics.Wilson(tally.AnyDying, n),
                 VariantAnyDying = SimulationStatistics.Wilson(tally.VariantAnyDying, n),
                 AnyDyingDifference = SimulationStatistics.Mean(tally.DyingDiffSum, tally.DyingDiffSquares, n),
+                BaselineAnyDeadOrDying = SimulationStatistics.Wilson(tally.AnyDeadOrDying, n),
+                VariantAnyDeadOrDying = SimulationStatistics.Wilson(tally.VariantAnyDeadOrDying, n),
+                AnyDeadOrDyingDifference = SimulationStatistics.Mean(tally.DeadOrDyingDiffSum, tally.DeadOrDyingDiffSquares, n),
             };
         }
 
@@ -322,6 +354,7 @@ public static class Simulator
             Draw = SimulationStatistics.Wilson(tally.Draws, n),
             AnyPartyDeath = SimulationStatistics.Wilson(tally.AnyDeath, n),
             AnyPartyDying = SimulationStatistics.Wilson(tally.AnyDying, n),
+            AnyPartyDeadOrDying = SimulationStatistics.Wilson(tally.AnyDeadOrDying, n),
             Rounds = new RoundsSummary(
                 SimulationStatistics.Mean(tally.RoundsSum, tally.RoundsSquares, n),
                 SimulationStatistics.Percentile(tally.RoundsHistogram, 0.5, offset: 1),
@@ -339,6 +372,9 @@ public static class Simulator
             ReplayRounds = replayed?.Rounds,
             Compare = compare,
             Resumed = run.Resumed,
+            InputNotes = run.InputNotes ?? [],
+            Caveats = SimulationCaveats.For(run, combatants, SimulationStatistics.Mean(tally.RoundsSum, tally.RoundsSquares, n).Mean),
+            Start = run.Start ?? SimulationReport.FreshStart,
         };
     }
 
@@ -441,6 +477,7 @@ public static class Simulator
             Resources = usage,
             LegendaryResistanceSpent = template.LegendaryResistance > 0 ? Per(lr) : null,
             LegendaryActions = template.LegendaryUses > 0 ? Per(legendary) : null,
+            RegeneratesFromZero = template.RegeneratesFromZero && template.RegenerationAmount > 0 && !template.PcLike,
         };
     }
 }

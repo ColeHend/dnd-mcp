@@ -1,4 +1,7 @@
+using DndMcp.Domain.Core;
 using DndMcp.Domain.Features;
+using DndMcp.Domain.Simulation;
+using DndMcp.Tests.Simulation;
 using Xunit;
 using static DndMcp.Tests.Features.FeatureTestBuilds;
 using V = DndMcp.Domain.Features.DslValues;
@@ -855,5 +858,55 @@ public sealed class BuildResolverTests
         var build = BuildResolver.Resolve(Build(Fighter2014GwmJson.Replace("\"trigger\": \"crit\"", "\"trigger\": \"Crit or kill\"", StringComparison.Ordinal)), 5);
 
         Assert.Equal(V.Triggers.CritOrKill, Assert.Single(build.ExtraAttacks).Trigger);
+    }
+
+    // The extra_attack repair below is resolution's (WithOnlyAttackForExtraAttacks); it is checked through a simulation,
+    // whose report carries the Read as line with the item named as the simulator names it (review tests.14 moved it here).
+    private static readonly SimulationCombatant Ogre = SimKit.Monster(TestStatBlocks.Ogre);
+
+    private static string Refusal(SimulationSpec spec) => Assert.Throws<DndInputException>(() => Simulator.Run(spec, 1)).Message;
+
+    [Fact]
+    public void ExtraAttackNamingNoAttack_InAOneAttackBuild_UsesItWithAReadAsLine()
+    {
+        // haiku P05 and P11: an Action Surge written without its attack, beside a single Longsword, lost a call each time.
+        var build = SimKit.Build(
+            """
+            { "name": "Brannoc", "level": 4, "abilities": {"str": 18, "dex": 12, "con": 14},
+              "attacks": [{"name": "Longsword", "count": 1, "damage": "1d8", "damage_type": "slashing", "properties": ["melee"], "to_hit": {"ability": "str", "proficient": true}}],
+              "modifiers": [{"kind": "extra_attack", "name": "Action Surge", "action": "action", "count": 1, "resource": {"uses": 1, "per": "short_rest"}}] }
+            """);
+        var named = SimKit.Build(
+            """
+            { "name": "Brannoc", "level": 4, "abilities": {"str": 18, "dex": 12, "con": 14},
+              "attacks": [{"name": "Longsword", "count": 1, "damage": "1d8", "damage_type": "slashing", "properties": ["melee"], "to_hit": {"ability": "str", "proficient": true}}],
+              "modifiers": [{"kind": "extra_attack", "name": "Action Surge", "action": "action", "count": 1, "attack": "Longsword", "resource": {"uses": 1, "per": "short_rest"}}] }
+            """);
+        SimulationSpec Spec(BuildSpec b) =>
+            SimKit.Spec([new SimulationCombatant(new CombatantSpec { Name = "Brannoc", Build = b, Hp = 44, Ac = 18 })], [Ogre], iterations: 400);
+
+        var report = Simulator.Run(Spec(build), 7);
+        var same = Simulator.Run(Spec(named), 7);
+
+        Assert.Equal(["Read as: party item 1 (Brannoc) build modifiers item 1 (extra_attack \"Action Surge\") names no attack; used its only attack, \"Longsword\"."],
+            report.InputNotes);
+        Assert.Equal(same.PartyWins.Estimate, report.PartyWins.Estimate);
+        Assert.Empty(same.InputNotes);
+    }
+
+    [Fact]
+    public void ExtraAttackNamingNoAttack_InATwoAttackBuild_IsStillRefused()
+    {
+        var build = SimKit.Build(
+            """
+            { "name": "Duo", "level": 5, "abilities": {"str": 16, "dex": 16},
+              "attacks": [{"name": "Longsword", "damage": "1d8", "damage_type": "slashing", "properties": ["melee"]},
+                          {"name": "Longbow", "damage": "1d8", "damage_type": "piercing", "properties": ["ranged"]}],
+              "modifiers": [{"kind": "extra_attack", "name": "Action Surge", "action": "action"}] }
+            """);
+
+        var message = Refusal(SimKit.Spec([new SimulationCombatant(new CombatantSpec { Build = build, Hp = 40, Ac = 16 })], [Ogre]));
+
+        Assert.Contains("extra_attack needs attack: the name of the attack it makes; this build's attacks are \"Longsword\", \"Longbow\".", message);
     }
 }

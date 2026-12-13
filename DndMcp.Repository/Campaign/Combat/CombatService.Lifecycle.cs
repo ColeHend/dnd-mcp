@@ -541,7 +541,8 @@ public sealed partial class CombatService
     private static void RequireOnlyTheCharacter(CombatantRequest input, CombatantState joined, int index)
     {
         if (input.Name is not null || input.Count != 1 || input.Hp is not null || input.Ac is not null || input.InitBonus is not null ||
-            input.Side is not null || input.Hidden || input.DeathSaves is not null)
+            input.Side is not null || input.Hidden || input.DeathSaves is not null || input.Resist is not null || input.Immune is not null ||
+            input.Vulnerable is not null || input.Cr is not null || input.Uses is not null)
         {
             throw new DndInputException(
                 $"combatants item {CombatStore.N(index + 1)}: {joined.EntityHandle ?? joined.Name} is in the fight as {joined.Name} with no sheet; " +
@@ -567,6 +568,11 @@ public sealed partial class CombatService
             Side = input.Side,
             Hidden = input.Hidden,
             DeathSaves = input.DeathSaves,
+            Resist = input.Resist,
+            Immune = input.Immune,
+            Vulnerable = input.Vulnerable,
+            Cr = input.Cr,
+            Uses = input.Uses,
         };
         if (input.Character is null)
         {

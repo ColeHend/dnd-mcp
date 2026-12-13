@@ -127,7 +127,7 @@ public sealed class TraitCatalogueTests
         ["Magic Weapons"] = "magic_weapons",
         ["Martial Advantage"] = "martial_advantage",
         ["Mimicry"] = "no_combat_effect",
-        ["Misty Escape"] = "not_modelled",
+        ["Misty Escape"] = "no_combat_effect",
         ["Mucous Cloud"] = "no_combat_effect",
         ["Mucus Cloud"] = "no_combat_effect",
         ["Multiple Heads"] = "not_modelled",

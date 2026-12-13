@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DndMcp.Domain.Simulation;
 using DndMcp.Formatting;
 using DndMcp.IntegrationTests.Infrastructure;
@@ -33,14 +34,32 @@ public sealed class SimulateOutputSizeTests : IClassFixture<McpServerHarness>
         _output = output;
     }
 
-    [Theory]
-    [InlineData("""{"party": PARTY, "enemies": [{"monster": "Ogre", "count": 3}], "seed": 1}""")]
-    [InlineData("""{"party": PARTY, "enemies": [{"monster": "Adult Red Dragon"}], "seed": 1}""")]
-    [InlineData("""{"party": PARTY, "enemies": [{"monster": "Lich"}, {"monster": "Zombie", "count": 6}], "seed": 1, "surprise": "party"}""")]
-    [InlineData("""{"party": PARTY, "enemies": [{"monster": "Goblin", "count": 8}, {"monster": "Goblin Boss", "edition": "2014"}], "seed": 1, "enemy_hp": "roll"}""")]
-    public async Task CallTool_TypicalFight_StaysUnder8000Characters(string template)
+    /// <summary>
+    /// Four level 5 archetypes of different classes (trial P01's party): each distinct archetype adds its own assumption
+    /// line, so a mixed party is the typical result's long case, where four copies of one build is its short one. 31 of
+    /// the 76 successful trial results were 8,000 characters or longer before Stage 1 trimmed those lines (plan §2, D13).
+    /// </summary>
+    private const string MixedParty =
+        """[{"archetype": "fighter", "level": 5}, {"archetype": "cleric", "level": 5}, {"archetype": "wizard", "level": 5}, {"archetype": "rogue", "level": 5}]""";
+
+    public static IEnumerable<object[]> TypicalFights()
     {
-        var text = await SimulateToolTests.SimulateAsync(_server, template.Replace("PARTY", SimulateToolTests.FighterParty("2024"), StringComparison.Ordinal));
+        string[] fights =
+        [
+            """{"party": PARTY, "enemies": [{"monster": "Ogre", "count": 3}], "seed": 1}""",
+            """{"party": PARTY, "enemies": [{"monster": "Adult Red Dragon"}], "seed": 1}""",
+            """{"party": PARTY, "enemies": [{"monster": "Lich"}, {"monster": "Zombie", "count": 6}], "seed": 1, "surprise": "party"}""",
+            """{"party": PARTY, "enemies": [{"monster": "Goblin", "count": 8}, {"monster": "Goblin Boss", "edition": "2014"}], "seed": 1, "enemy_hp": "roll"}""",
+        ];
+        return fights.SelectMany(f => new[] { new object[] { f, "fighters" }, [f, "mixed"] });
+    }
+
+    [Theory]
+    [MemberData(nameof(TypicalFights))]
+    public async Task CallTool_TypicalFight_StaysUnder8000Characters(string template, string party)
+    {
+        var members = party == "mixed" ? MixedParty : SimulateToolTests.FighterParty("2024");
+        var text = await SimulateToolTests.SimulateAsync(_server, template.Replace("PARTY", members, StringComparison.Ordinal));
 
         _output.WriteLine($"{text.Length} characters");
         Assert.True(text.Length < 8_000, $"{text.Length} characters:\n{text}");
@@ -94,6 +113,84 @@ public sealed class SimulateOutputSizeTests : IClassFixture<McpServerHarness>
         Assert.True(text.Length <= SimulationMarkdown.MaxChars, $"{text.Length} characters.");
         Assert.StartsWith("# Fight simulation: ", text, StringComparison.Ordinal);
         Assert.Equal(0, text.Split('\n').Count(l => l.StartsWith("```", StringComparison.Ordinal)) % 2);
+    }
+
+    // Check S-C5's stress entries: 27 monster entries, each with a count in its name ("x1") and the other edition on the
+    // entry (one Read as line each), and twelve archetypes of different classes.
+    private static readonly string[] StressMonsters =
+    [
+        "Ancient Red Dragon", "Ancient Blue Dragon", "Ancient Green Dragon", "Ancient Black Dragon", "Ancient White Dragon", "Ancient Gold Dragon",
+        "Ancient Silver Dragon", "Ancient Bronze Dragon", "Ancient Brass Dragon", "Ancient Copper Dragon", "Adult Red Dragon", "Adult Blue Dragon",
+        "Adult Green Dragon", "Adult Black Dragon", "Adult White Dragon", "Adult Gold Dragon", "Adult Silver Dragon", "Adult Bronze Dragon",
+        "Adult Brass Dragon", "Adult Copper Dragon", "Lich", "Solar", "Planetar", "Deva", "Kraken", "Tarrasque", "Mummy Lord",
+    ];
+
+    private const string StressCompare = """{"member": 1, "feature": {"name": "Plus Two", "modifiers": [{"kind": "to_hit", "amount": 2}]}}""";
+
+    private static (string Party, string Enemies) StressSides()
+    {
+        var archetypes = new[] { "fighter", "barbarian", "paladin", "ranger", "rogue", "monk", "cleric", "druid", "wizard", "sorcerer", "warlock", "bard" };
+        var party = archetypes.Select((a, i) => $$"""{"archetype": "{{a}}", "level": {{20 - i}}, "edition": "2024"}""")
+            .Concat(StressMonsters.Take(8).Select(m => $$"""{"monster": "{{m}} x1", "edition": "2014"}"""));
+        var enemies = StressMonsters.Skip(8).Select(m => $$"""{"monster": "{{m}} x1", "edition": "2014"}""");
+        return ("[" + string.Join(", ", party) + "]", "[" + string.Join(", ", enemies) + "]");
+    }
+
+    [Fact]
+    public async Task CallTool_ARepairOnEveryEntry_ShowsEveryReadAsLineWithinTheCeiling()
+    {
+        // Check S-C5 (Stress_replay): the stress entries beside a replay and a comparison. Two Read as lines an entry (count,
+        // then edition) made the main text pass the ceiling, and the final cut took the last seven of them; one line an entry
+        // fits, and the cut falls on the replay.
+        var (party, enemies) = StressSides();
+
+        var text = await SimulateToolTests.SimulateAsync(
+            _server,
+            $$"""{"party": {{party}}, "enemies": {{enemies}}, "iterations": 100, "round_cap": 100, "seed": 99, "replay": 1, "compare": {{StressCompare}}}""");
+
+        _output.WriteLine($"{text.Length} characters");
+        Assert.True(text.Length <= SimulationMarkdown.MaxChars, $"{text.Length} characters.");
+        Assert.Equal(StressMonsters.Length, text.Split('\n').Count(l => l.StartsWith("- Read as: ", StringComparison.Ordinal)));
+        Assert.Contains(
+            "- Read as: enemies item 19 monster \"Mummy Lord x1\" → the 2014 Mummy Lord stat block (the entry's edition), count 1, in this 2024 fight.\n",
+            text, StringComparison.Ordinal);
+        Assert.Contains("\nSeed 99 (given)", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CallTool_ARepairOnEveryEntryWithEveryObjectArgumentAsAJsonString_KeepsTheArgumentLinesWithinTheCeiling()
+    {
+        // Stage 1 review F-H1: the argument layer's Read as lines go after the tool's text, and the simulator had already
+        // cut that to 24,000, so the stress call with its arguments sent as JSON strings came back at 24,186 to 24,236. The
+        // simulator now leaves room for them (ResultRoom): the cut falls on the replay, with the simulator's own note, and
+        // the lines follow it whole.
+        var (party, enemies) = StressSides();
+        static string AsString(string json) => JsonSerializer.Serialize(json);
+
+        var policies = AsString("""{"finish_downed": "true", "pcs_win_ties": "false"}""");
+        var rulings = AsString("""{"hew_gets_pb": "true"}""");
+        var text = await SimulateToolTests.SimulateAsync(
+            _server,
+            $$"""{"party": {{AsString(party)}}, "enemies": {{AsString(enemies)}}, "iterations": 100, "round_cap": 100, "seed": 99, "replay": 1, """ +
+            $$"""  "compare": {{AsString(StressCompare)}}, "policies": {{policies}}, "rulings": {{rulings}}}""");
+
+        _output.WriteLine($"{text.Length} characters");
+        Assert.True(text.Length <= SimulationMarkdown.MaxChars, $"{text.Length} characters.");
+
+        // Eight repairs: five arguments sent as strings and three "true"/"false" inside them; five lines, then the count.
+        Assert.Contains("```\n\n*[Cut to keep the result readable: ", text, StringComparison.Ordinal);
+        Assert.EndsWith(
+            "fit whole.]*\n\n" +
+            "Read as: argument 'party' was a JSON string; read it as the array it holds.\n" +
+            "Read as: argument 'enemies' was a JSON string; read it as the array it holds.\n" +
+            "Read as: argument 'compare' was a JSON string; read it as the object it holds.\n" +
+            "Read as: argument 'policies' was a JSON string; read it as the object it holds.\n" +
+            "Read as: argument 'policies' field 'finish_downed' was the string \"true\"; read it as the boolean true.\n" +
+            "Read as: … and 3 more.\n",
+            text,
+            StringComparison.Ordinal);
+        Assert.Equal(StressMonsters.Length, text.Split('\n').Count(l => l.StartsWith("- Read as: ", StringComparison.Ordinal)));
+        Assert.DoesNotContain("Cut to make room for the Read as lines", text, StringComparison.Ordinal);
     }
 
     /// <summary>The SRD stat blocks with the most warnings, both editions, most first (ties: the longer name first).</summary>

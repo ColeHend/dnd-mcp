@@ -94,6 +94,8 @@ public static class CombatJson
     private static readonly string[] LegendaryKeys = ["actions", "used", "resistance", "resistance_used"];
     private static readonly string[] ResourceKeys = ["name", "level", "kind", "min", "ready", "max", "used", "state"];
     private static readonly string[] FactKeys = ["defenses", "con_save", "shadowed"];
+    private static readonly string[] CustomKeys = ["cr", "resist", "immune", "vulnerable"];
+    private const string CustomKey = "custom";
     private const string Facts = "facts";
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -116,7 +118,9 @@ public static class CombatJson
             [CombatantColumns.Side] = c.Side,
             [CombatantColumns.InitGroup] = c.InitGroup,
             [CombatantColumns.SrdRef] = c.SrdRef,
-            [CombatantColumns.Statblock] = c.StatBlock is null ? null : StatBlockSnapshotJson.Serialize(c.StatBlock),
+            [CombatantColumns.Statblock] = c.StatBlock is not null ? StatBlockSnapshotJson.Serialize(c.StatBlock)
+                : c.Custom is { IsEmpty: false } custom ? WriteCustom(custom)
+                : null,
             [CombatantColumns.Initiative] = c.Initiative,
             [CombatantColumns.InitBonus] = (long)c.InitBonus,
             [CombatantColumns.Ac] = Long(c.Ac),
@@ -159,7 +163,8 @@ public static class CombatJson
         ArgumentNullException.ThrowIfNull(row);
         var statblock = Text(row, CombatantColumns.Statblock);
         StatBlock? block = null;
-        if (statblock is not null)
+        var custom = ReadCustom(statblock);
+        if (statblock is not null && custom is null)
         {
             try
             {
@@ -167,7 +172,11 @@ public static class CombatJson
             }
             catch (JsonException ex)
             {
-                throw new InvalidDataException($"combatant column {CombatantColumns.Statblock} is not a stat block snapshot.", ex);
+                // A JSON object this build cannot read is most likely a newer build's (review F-C7): 0.7.0 read 0.7.1's custom
+                // stats as a damaged snapshot and told the reader to restore a backup, which throws away later work.
+                var unknown = new InvalidDataException($"combatant column {CombatantColumns.Statblock} is not a stat block snapshot or custom stats this build reads.", ex);
+                unknown.Data[MayBeNewerKey] = true;
+                throw unknown;
             }
         }
 
@@ -180,6 +189,7 @@ public static class CombatJson
             InitGroup = Text(row, CombatantColumns.InitGroup),
             SrdRef = Text(row, CombatantColumns.SrdRef),
             StatBlock = block,
+            Custom = custom,
             Initiative = Real(row, CombatantColumns.Initiative),
             InitBonus = Integer(row, CombatantColumns.InitBonus) ?? 0,
             Ac = Integer(row, CombatantColumns.Ac),
@@ -385,6 +395,90 @@ public static class CombatJson
         PutList(o, "vulnerable", e.Vulnerable);
         PutList(o, "except", e.Except);
         return WithExtra(o, e.Extra, EffectKeys);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // a custom combatant's stats (the statblock column)
+
+    private const string MayBeNewerKey = "dnd-mcp:may-be-newer";
+
+    /// <summary>
+    /// Whether <paramref name="ex"/> is about a stored value this build cannot read although it is a well-formed JSON object
+    /// of its column (review F-C7): a newer build may have written it, so the refusal says that build reads it and a backup
+    /// is not needed. (<see cref="InvalidDataException"/> is sealed, so the mark is in its <c>Data</c>.)
+    /// </summary>
+    public static bool MayBeNewer(Exception ex) => ex?.Data[MayBeNewerKey] is true;
+
+    /// <summary>
+    /// A custom combatant's stats from the <c>statblock</c> column (<c>{"custom":{…}}</c>), or null when the column is NULL
+    /// or holds a stat block snapshot (an object without a <c>"custom"</c> key).
+    /// </summary>
+    /// <exception cref="InvalidDataException">
+    /// A <c>"custom"</c> value that is not an object, or a known key of the wrong type (marked <see cref="MayBeNewer"/>); or
+    /// a column that is not a JSON object (unmarked: damage).
+    /// </exception>
+    public static CustomStats? ReadCustom(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json) || ObjectColumn(json, CombatantColumns.Statblock) is not { } o ||
+            !o.TryGetPropertyValue(CustomKey, out var node))
+        {
+            return null;
+        }
+
+        try
+        {
+            return Custom(node);
+        }
+        catch (InvalidDataException ex)
+        {
+            // The column holds a well-formed JSON object (the statblock CHECK keeps it one), so custom stats this build
+            // cannot read are most likely a newer build's, as an unknown snapshot shape is (review R1.1, F-C7).
+            ex.Data[MayBeNewerKey] = true;
+            throw;
+        }
+    }
+
+    private static CustomStats Custom(JsonNode? node)
+    {
+        const string column = CombatantColumns.Statblock;
+        if (node is not JsonObject c)
+        {
+            throw new InvalidDataException($"combatant column {column}: \"{CustomKey}\" is not an object.");
+        }
+
+        Encounters.ChallengeRating? cr = null;
+        if (OptText(c, "cr", column, CustomKey) is { } text)
+        {
+            try
+            {
+                cr = Encounters.ChallengeRating.Parse(text);
+            }
+            catch (Core.DndInputException ex)
+            {
+                throw new InvalidDataException($"combatant column {column}: \"{CustomKey}\".cr is not a Challenge Rating.", ex);
+            }
+        }
+
+        return new CustomStats
+        {
+            Cr = cr,
+            Resist = Strings(c, "resist", column, CustomKey),
+            Immune = Strings(c, "immune", column, CustomKey),
+            Vulnerable = Strings(c, "vulnerable", column, CustomKey),
+            Extra = Unknown(c, CustomKeys),
+        };
+    }
+
+    /// <summary>The <c>statblock</c> column's text for a custom combatant's stats: <c>{"custom":{"cr":"1/2","resist":["fire"]}}</c>.</summary>
+    public static string WriteCustom(CustomStats custom)
+    {
+        ArgumentNullException.ThrowIfNull(custom);
+        var c = new JsonObject();
+        Put(c, "cr", custom.Cr?.ToString());
+        PutList(c, "resist", custom.Resist);
+        PutList(c, "immune", custom.Immune);
+        PutList(c, "vulnerable", custom.Vulnerable);
+        return Serialize(new JsonObject { [CustomKey] = WithExtra(c, custom.Extra, CustomKeys) });
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -734,7 +828,7 @@ public static class CombatJson
             var restore = new JsonArray();
             foreach (var r in turn.Restore)
             {
-                restore.Add(new JsonObject
+                var item = new JsonObject
                 {
                     ["id"] = r.CombatantId,
                     ["conditions"] = JsonNode.Parse(WriteConditions(r.Conditions)),
@@ -742,7 +836,13 @@ public static class CombatJson
                     ["legendary"] = WriteLegendary(r.Legendary) is { } legendary ? JsonNode.Parse(legendary) : null,
                     ["reaction_used"] = r.ReactionUsed,
                     ["surprised"] = r.Surprised,
-                });
+                };
+                if (r.Defeated is { } defeated)
+                {
+                    item["defeated"] = defeated;
+                }
+
+                restore.Add(item);
             }
 
             o["restore"] = restore;
@@ -793,7 +893,8 @@ public static class CombatJson
                         item["concentration"] is JsonObject conc ? ReadConcentration(Serialize(conc)) : null,
                         item["legendary"] is JsonObject legendary ? ReadLegendary(Serialize(legendary)) : null,
                         OptBool(item, "reaction_used", column, "restore") ?? false,
-                        OptBool(item, "surprised", column, "restore") ?? false));
+                        OptBool(item, "surprised", column, "restore") ?? false,
+                        OptBool(item, "defeated", column, "restore")));
                 }
             }
 
@@ -1097,10 +1198,16 @@ public sealed record TurnRecord
 }
 
 /// <summary>A combatant's automatically-changed fields as they were before a <c>next</c>.</summary>
+/// <param name="Defeated">
+/// Its defeated flag before (K1: an Unconscious that runs out un-defeats a creature that is up again, so <c>prev</c> puts
+/// both back). Null in a turn row written before this was recorded: <c>prev</c> then keeps the flag as it is.
+/// </param>
 public sealed record TurnRestore(
     string CombatantId,
     IReadOnlyList<CombatCondition> Conditions,
     CombatConcentration? Concentration,
     LegendaryState? Legendary,
     bool ReactionUsed,
-    bool Surprised);
+    bool Surprised,
+    bool? Defeated = null);
+

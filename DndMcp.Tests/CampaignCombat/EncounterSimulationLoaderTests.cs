@@ -14,7 +14,7 @@ namespace DndMcp.Tests.CampaignCombat;
 /// party from the encounter's party-side combatants in order, each sheet-seeded member exactly as P's
 /// <see cref="SheetSimulation.Entry"/> makes it from its CURRENT sheet (so the explicit <c>character</c> call is the same
 /// entry), a member with no simulation route excluded with a note naming the fix (Serif, the artificer), identical
-/// monsters grouped, the lair passed on; a planned fight with no party combatants takes the campaign's current party;
+/// monsters grouped, the lair passed on; a planned fight takes the campaign's current party members combat start would add;
 /// <c>from_state</c> seeds every creature's live state and the resume point (FIX §2.6); store failures are the store message.
 /// </summary>
 public sealed class EncounterSimulationLoaderTests
@@ -123,17 +123,25 @@ public sealed class EncounterSimulationLoaderTests
     }
 
     [Fact]
-    public void PlannedFightWithAnAllyAndNoPartyMember_ThePartyIsTheAlly_NotTheCampaignsParty()
+    public void PlannedFightWithAnAlly_AlsoTakesTheCampaignsParty_AsStartSeatsIt()
     {
+        // Review R2.1 (this test pinned the ally alone before): combat start's add_party adds the current party beside the
+        // fight's own party side, so the planned fight is simulated with the same party before and after its start.
         using var w = CombatWorld.Dm();
         w.Sheet("character:hero", CombatLifecycleTests.HeroJson);
         w.Combat.Prepare(w.Campaign, new PrepareRequest("Escort") { Combatants = [CombatWorld.Monster("2024", "ogre", side: "ally"), CombatWorld.Monster("2024", "goblin-warrior")] });
 
-        var sim = w.Loader.Load(w.Campaign, "Escort");
+        var planned = w.Loader.Load(w.Campaign, "Escort");
+        w.Combat.Start(w.Campaign, new StartRequest { Encounter = "Escort" });
+        var started = w.Loader.Load(w.Campaign, "Escort");
 
-        Assert.Equal("2024/monster/ogre", Assert.Single(sim.Party).Spec.Monster);
-        Assert.DoesNotContain(sim.Notes, n => n.Contains("current party", StringComparison.Ordinal));
-        Assert.DoesNotContain(sim.Notes, n => n.Contains("Fallen", StringComparison.Ordinal));
+        Assert.Equal(["2024/monster/ogre", null], planned.Party.Select(p => p.Spec.Monster));
+        Assert.Equal("Hero Prime", planned.Party[1].Spec.Name);
+        Assert.Contains(planned.Notes, n => n.StartsWith("The party also takes the campaign's current party members not in the encounter yet (Hero Prime, Sidekick)", StringComparison.Ordinal));
+        Assert.Contains(planned.Notes, n => n.StartsWith("Sidekick is left out: no sheet", StringComparison.Ordinal));
+        Assert.Contains(planned.Notes, n => n.Contains("Fallen (dead)", StringComparison.Ordinal));
+        Assert.Equal(planned.Party.Select(p => p.Spec.Monster ?? p.Spec.Name), started.Party.Select(p => p.Spec.Monster ?? p.Spec.Name));
+        Assert.DoesNotContain(started.Notes, n => n.Contains("current party", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -155,6 +163,24 @@ public sealed class EncounterSimulationLoaderTests
         using var w = CombatWorld.Dm();
 
         Assert.StartsWith("No combat is running in sea", Assert.Throws<DndInputException>(() => w.Loader.Load(w.Campaign)).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null, false, "No combat is running in sea: start one with combat {\"action\": \"start\", \"name\": …, \"campaign\": \"sea\"}. " +
+        "To simulate a fight the tracker does not hold, leave encounter out and give party and enemies.")]
+    [InlineData("goblin ambush", false, "encounter \"goblin ambush\": no encounter by that name in sea, which has no encounters: start one with " +
+        "combat {\"action\": \"start\", \"name\": …, \"campaign\": \"sea\"}. " +
+        "To simulate a fight the tracker does not hold, leave encounter out and give party and enemies.")]
+    [InlineData(null, true, "No combat is running in sea: start one with combat {\"action\": \"start\", \"name\": …, \"campaign\": \"sea\"}. " +
+        "To simulate a fresh fight instead, leave encounter and from_state out and give party and enemies.")]
+    public void NoSuchEncounter_SaysASimulationNeedsNoFightInTheTracker(string? encounter, bool fromState, string expected)
+    {
+        // B·F5, F7: a "who wins" question needs no fight in the tracker. Told only to start a combat, or that no fight has
+        // that name, a model asked to simulate starts a live fight or guesses other names; the refusal gives the call that
+        // runs without one.
+        using var w = CombatWorld.Dm();
+
+        Assert.Equal(expected, Assert.Throws<DndInputException>(() => w.Loader.Load(w.Campaign, encounter, fromState)).Message);
     }
 
     [Fact]

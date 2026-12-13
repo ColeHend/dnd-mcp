@@ -130,9 +130,13 @@ public static partial class CombatTracker
 
         var names = c.Resources.Where(p => !p.Key.StartsWith(R.ItemPrefix, StringComparison.Ordinal))
             .Select(p => p.Value.Name ?? p.Key).ToList();
+        // A custom combatant's uses are given by the author (K3): say how, or the refusal is a dead end ("it has none").
+        var give = c.StatBlock is null && !c.IsSheetSeeded
+            ? $"; give it limited uses with {CombatCalls.Combat("set", ("combatants", new[] { SetTarget(c, ("uses", CombatCalls.Object((name.Trim(), 1)))) }))}"
+            : string.Empty;
         throw new DndInputException(prefixed.Count > 1
             ? $"{field} \"{DslText.Echo(name)}\" matches several of {c.Name}'s resources: {string.Join(", ", prefixed.Select(p => p.Value.Name ?? p.Key))}; give the full name."
-            : $"{field} \"{DslText.Echo(name)}\" is not one of {c.Name}'s resources ({(names.Count == 0 ? "it has none" : string.Join(", ", names))}).");
+            : $"{field} \"{DslText.Echo(name)}\" is not one of {c.Name}'s resources ({(names.Count == 0 ? "it has none" : string.Join(", ", names))}){give}.");
     }
 
     /// <summary>

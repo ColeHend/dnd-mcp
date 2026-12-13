@@ -72,6 +72,21 @@ public sealed record AddEntry
 
     /// <summary>Makes death saves at 0 HP (null: a PC or sheet-seeded combatant does, anything else does not).</summary>
     public bool? DeathSaves { get; init; }
+
+    /// <summary>A custom combatant's damage resistances (types or "all"), applied as a stat block's are (K3).</summary>
+    public IReadOnlyList<string>? Resist { get; init; }
+
+    /// <summary>A custom combatant's damage immunities.</summary>
+    public IReadOnlyList<string>? Immune { get; init; }
+
+    /// <summary>A custom combatant's damage vulnerabilities.</summary>
+    public IReadOnlyList<string>? Vulnerable { get; init; }
+
+    /// <summary>A custom combatant's Challenge Rating: its XP at <c>end</c>.</summary>
+    public Encounters.ChallengeRating? Cr { get; init; }
+
+    /// <summary>A custom combatant's named limited uses and how many it has ({"Stay Up, Soldier!": 2}), spent with <c>use</c>.</summary>
+    public IReadOnlyDictionary<string, int>? Uses { get; init; }
 }
 
 /// <summary>
@@ -129,6 +144,18 @@ public sealed record SetEntry(string Combatant)
     public bool? DeathSaves { get; init; }
 
     public int? MaxHpReduction { get; init; }
+
+    /// <summary>A custom combatant's resistances, replaced (an empty list clears them; K3).</summary>
+    public IReadOnlyList<string>? Resist { get; init; }
+
+    public IReadOnlyList<string>? Immune { get; init; }
+
+    public IReadOnlyList<string>? Vulnerable { get; init; }
+
+    public Encounters.ChallengeRating? Cr { get; init; }
+
+    /// <summary>A custom combatant's limited uses: each one's maximum set (a new one added), what was used kept.</summary>
+    public IReadOnlyDictionary<string, int>? Uses { get; init; }
 }
 
 /// <summary><c>leave {targets}</c>: the combatants leave the fight (contract §6.2).</summary>

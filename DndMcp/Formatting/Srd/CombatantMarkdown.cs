@@ -41,11 +41,11 @@ internal static class CombatantMarkdown
             Numbers(block),
             Adjustments(block),
             Traits(block),
-            ActionSection("Actions", block.Actions),
+            ActionSection("Actions", block.Actions, block),
             Multiattacks(block),
             Spells(block),
-            ActionSection("Bonus actions", block.BonusActions),
-            ActionSection("Reactions", block.Reactions),
+            ActionSection("Bonus actions", block.BonusActions, block),
+            ActionSection("Reactions", block.Reactions, block),
             Legendary(block),
             List("Notes", block.Notes.Select(n => n)),
             List("Warnings (what the simulation leaves out or simplifies)", block.Warnings.Select(w => $"{w.Where} ({w.Code}): {w.Message}")),
@@ -142,12 +142,12 @@ internal static class CombatantMarkdown
             return null;
         }
 
-        return "### Traits\n\n" + string.Join("\n", block.Traits.Select(t => $"- **{t.Name}** ({Kind(t.Kind)}): {TraitText(t)}"));
+        return "### Traits\n\n" + string.Join("\n", block.Traits.Select(t => $"- **{t.Name}** ({Kind(t.Kind)}): {TraitText(t, block)}"));
     }
 
     private static string Kind(string kind) => kind.Replace('_', ' ');
 
-    private static string TraitText(StatBlockTrait trait) => trait.Kind switch
+    private static string TraitText(StatBlockTrait trait, StatBlock block) => trait.Kind switch
     {
         K.TraitKinds.MagicResistance => "Advantage on saves against spells and magical effects.",
         K.TraitKinds.PackTactics => "Advantage on its attack when an ally is engaged with the target (both on the front line).",
@@ -170,8 +170,8 @@ internal static class CombatantMarkdown
             $"when it dies: {SaveText(trait.Save)}{AreaText(trait.Area, 0)}" +
             (trait.Damage.Count > 0 ? $", {Rolls(trait.Damage)} on a failure{OnSuccess(trait.Save)}" : string.Empty) +
             (trait.Condition is { } condition ? $"; {ConditionText(condition)} on a failure" : string.Empty) + ".",
-        K.TraitKinds.NoCombatEffect => "no effect in a fight without a grid, light, terrain or senses.",
-        K.TraitKinds.NotModelled => "not simulated (see the warnings).",
+        K.TraitKinds.NoCombatEffect => NoCombatEffect(trait, block),
+        K.TraitKinds.NotModelled => NotSimulated(trait.Name, block),
         _ => "—",
     };
 
@@ -189,11 +189,34 @@ internal static class CombatantMarkdown
             : "an aura with no effect the simulator reads.";
     }
 
-    private static string? ActionSection(string title, IReadOnlyList<StatBlockAction> actions) =>
-        actions.Count == 0 ? null : $"### {title}\n\n" + string.Join("\n", actions.Select(a => "- " + ActionLine(a)));
+    private static string? ActionSection(string title, IReadOnlyList<StatBlockAction> actions, StatBlock block) =>
+        actions.Count == 0 ? null : $"### {title}\n\n" + string.Join("\n", actions.Select(a => "- " + ActionLine(a, block)));
+
+    /// <summary>
+    /// A trait with no effect in a fight, with the reason the normalizer gave it (its "Trait X: no combat effect in the
+    /// simulator (…)" note) when there is one: the fixed grid-and-senses sentence was wrong for Misty Escape, which leaves
+    /// the fight at 0 HP (review sim.6).
+    /// </summary>
+    private static string NoCombatEffect(StatBlockTrait trait, StatBlock block)
+    {
+        var prefix = $"Trait {trait.Name}: no combat effect in the simulator (";
+        return block.Notes.FirstOrDefault(n => n.StartsWith(prefix, StringComparison.Ordinal)) is { } note && note[prefix.Length..].TrimEnd('.') is { } reason &&
+               reason.EndsWith(')')
+            ? $"no effect in a simulated fight ({reason}."
+            : "no effect in a fight without a grid, light, terrain or senses.";
+    }
+
+    /// <summary>
+    /// "not simulated", pointing at the section that says why: the warnings, or the notes when only a note names it (a
+    /// form's legendary step it cannot use, a move with no grid: review sim.6).
+    /// </summary>
+    private static string NotSimulated(string name, StatBlock block) =>
+        !block.Warnings.Any(w => w.Where.EndsWith(name, StringComparison.Ordinal)) && block.Notes.Any(n => n.Contains($" {name}:", StringComparison.Ordinal))
+            ? "not simulated (see the notes)."
+            : "not simulated (see the warnings).";
 
     /// <summary>One action as the simulator reads it: "**Bite** — melee attack +14, 2d10+8 piercing + 2d6 fire (avg 26) per hit".</summary>
-    private static string ActionLine(StatBlockAction action)
+    private static string ActionLine(StatBlockAction action, StatBlock block)
     {
         var tags = new List<string>();
         if (Usage(action.Usage, action.Name) is { } usage)
@@ -216,7 +239,7 @@ internal static class CombatantMarkdown
         }
 
         var head = $"**{action.Name}**" + (tags.Count > 0 ? $" ({string.Join(", ", tags)})" : string.Empty);
-        var text = $"{head} — {ActionBody(action)}{Outcomes(action)}";
+        var text = $"{head} — {ActionBody(action, block)}{Outcomes(action)}";
         if (action.Notes.Count > 0)
         {
             text += $" *{string.Join(" ", action.Notes)}*";
@@ -225,7 +248,7 @@ internal static class CombatantMarkdown
         return text;
     }
 
-    private static string ActionBody(StatBlockAction action) => action.Kind switch
+    private static string ActionBody(StatBlockAction action, StatBlock block) => action.Kind switch
     {
         K.ActionKinds.Attack => AttackText(action),
         K.ActionKinds.Save => SaveActionText(action),
@@ -240,7 +263,7 @@ internal static class CombatantMarkdown
             : $"+{Number(action.AcBonus ?? 0)} AC against one {(ParriesMeleeOnly(action) ? "melee " : string.Empty)}attack that would hit it (its reaction).",
         K.ActionKinds.UseActions =>
             "uses " + string.Join(", ", action.Uses.Select(u => u.Count == 1 ? u.ActionName : $"{u.ActionName} ×{Number(u.Count)}")) + ".",
-        K.ActionKinds.NotModelled => "not simulated (see the warnings).",
+        K.ActionKinds.NotModelled => NotSimulated(action.Name, block),
         _ => action.Kind,
     };
 
@@ -404,7 +427,7 @@ internal static class CombatantMarkdown
         }
 
         text.Append(string.Join("\n", block.Spells.Select(s =>
-            $"- {(s.SpellLevel is { } level ? $"{(level == 0 ? "cantrip" : Ordinal(level))}{(s.Slot == K.ActionSlots.Action ? string.Empty : $", {Slot(s.Slot)}")}: " : string.Empty)}{ActionLine(s)}")));
+            $"- {(s.SpellLevel is { } level ? $"{(level == 0 ? "cantrip" : Ordinal(level))}{(s.Slot == K.ActionSlots.Action ? string.Empty : $", {Slot(s.Slot)}")}: " : string.Empty)}{ActionLine(s, block)}")));
         return text.ToString().TrimEnd();
     }
 
@@ -426,7 +449,7 @@ internal static class CombatantMarkdown
         var uses = $"{Plural(legendary.Uses, "use", "uses")} per round" +
                    (legendary.UsesInLair is { } lair ? $" ({Number(lair)} in its lair; balance_simulate uses it for an encounter fought in a lair)" : string.Empty) +
                    ", reset at the start of its turn, spent after other creatures' turns, the best value first.";
-        return "### Legendary actions\n\n" + uses + "\n\n" + string.Join("\n", legendary.Actions.Select(a => "- " + ActionLine(a)));
+        return "### Legendary actions\n\n" + uses + "\n\n" + string.Join("\n", legendary.Actions.Select(a => "- " + ActionLine(a, block)));
     }
 
     private static string? List(string title, IEnumerable<string> items)

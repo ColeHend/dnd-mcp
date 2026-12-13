@@ -333,8 +333,7 @@ public sealed class ArchetypeCatalogTests
 
     [Theory]
     [InlineData("artificer")]
-    [InlineData("figher")]
-    [InlineData("champion fighter")]
+    [InlineData("gunslinger")]
     public void Build_UnknownArchetype_IsRefusedWithEveryName(string name)
     {
         var ex = Assert.Throws<DndInputException>(() => ArchetypeCatalog.Build(name, 5));
@@ -342,6 +341,71 @@ public sealed class ArchetypeCatalogTests
         Assert.StartsWith($"archetype \"{name}\" is not a party archetype; archetypes are fighter, barbarian, paladin, ranger, rogue, monk, cleric, druid, wizard, sorcerer, warlock, bard", ex.Message);
         Assert.Contains(ArchetypeCatalog.Example, ex.Message);
         Assert.Equal(ArchetypeCatalog.Refusal(name), ex.Message);
+    }
+
+    [Theory]
+    // B·R2–R5 and the other 2014 and 2024 Player's Handbook subclasses (decision D3: keep refusing). Mapped silently, a
+    // Moon druid would fight without Wild Shape and the result would not say so; refused bare, models gave up or picked
+    // the wrong class. The refusal names the class, what the plain archetype leaves out, and how to model the features.
+    [InlineData("battle master", "fighter", "Battle Master")]
+    [InlineData("fighter (battle master)", "fighter", "Battle Master")]
+    [InlineData("eldritch knight", "fighter", "Eldritch Knight")]
+    [InlineData("champion fighter", "fighter", "Champion")]
+    [InlineData("Psi Warrior", "fighter", "Psi Warrior")]
+    [InlineData("bladesinger", "wizard", "Bladesinging")]
+    [InlineData("evoker", "wizard", "School of Evocation")]
+    [InlineData("School of Divination", "wizard", "School of Divination")]
+    [InlineData("necromancer", "wizard", "School of Necromancy")]
+    [InlineData("Circle of the Moon", "druid", "Circle of the Moon")]
+    [InlineData("land druid", "druid", "Circle of the Land")]
+    [InlineData("Circle of the Stars", "druid", "Circle of the Stars")]
+    [InlineData("Life Domain", "cleric", "Life Domain")]
+    [InlineData("war cleric", "cleric", "War Domain")]
+    [InlineData("Tempest", "cleric", "Tempest Domain")]
+    [InlineData("Path of the World Tree", "barbarian", "Path of the World Tree")]
+    [InlineData("totem warrior", "barbarian", "Path of the Totem Warrior")]
+    [InlineData("College of Lore", "bard", "College of Lore")]
+    [InlineData("College of Glamour", "bard", "College of Glamour")]
+    [InlineData("Way of the Four Elements", "monk", "Way of the Four Elements")]
+    [InlineData("Warrior of Mercy", "monk", "Warrior of Mercy")]
+    [InlineData("Oath of Glory", "paladin", "Oath of Glory")]
+    [InlineData("vengeance paladin", "paladin", "Oath of Vengeance")]
+    [InlineData("gloom stalker", "ranger", "Gloom Stalker")]
+    [InlineData("Beast Master", "ranger", "Beast Master")]
+    [InlineData("soulknife", "rogue", "Soulknife")]
+    [InlineData("Arcane Trickster", "rogue", "Arcane Trickster")]
+    [InlineData("Aberrant Sorcery", "sorcerer", "Aberrant Sorcery")]
+    [InlineData("wild magic", "sorcerer", "Wild Magic")]
+    [InlineData("great old one", "warlock", "Great Old One Patron")]
+    [InlineData("Fiend warlock", "warlock", "Fiend Patron")]
+    public void Build_Subclass_IsRefusedNamingItsClassAndWhatToGiveInstead(string name, string archetype, string subclass)
+    {
+        var ex = Assert.Throws<DndInputException>(() => ArchetypeCatalog.Build(name, 5));
+
+        // Review pins.10 and ux.9: no possessive ("College of Swords's"), and the +1 weapon is plainly what it keeps.
+        Assert.Equal(
+            $"archetype \"{name}\" names a {archetype} subclass ({subclass}), and archetypes are subclass-free: \"archetype\": \"{archetype}\" plays a " +
+            $"plain {archetype}, leaving out the {subclass} features, feats, species traits and magic items (it gets only a +1 weapon, from level 11). To include those " +
+            $"features, give a build instead (as balance_dpr takes it, with hp and ac): the {archetype}'s attacks plus a modifier for each feature, and " +
+            "say which you modelled.",
+            ex.Message);
+    }
+
+    [Theory]
+    // A near spelling, or a class word among others, is offered that archetype (contract Stage 1 §3.2); a name with two
+    // class words, or a subclass word another class shares, offers none rather than guess.
+    [InlineData("figher", "fighter")]
+    [InlineData("paladinn", "paladin")]
+    [InlineData("human fighter", "fighter")]
+    [InlineData("storm sorcerer", "sorcerer")]
+    [InlineData("fighter wizard", null)]
+    [InlineData("artificer", null)]
+    public void Build_NearMiss_SuggestsTheArchetype(string name, string? suggested)
+    {
+        var ex = Assert.Throws<DndInputException>(() => ArchetypeCatalog.Build(name, 5));
+
+        var head = $"archetype \"{name}\" is not a party archetype";
+        Assert.StartsWith(suggested is null ? head + "; archetypes are " : $"{head} (did you mean {suggested}?); archetypes are ", ex.Message);
     }
 
     [Theory]
@@ -390,9 +454,9 @@ public sealed class ArchetypeCatalogTests
     [Fact]
     public void Build_SeveralProblems_AreReportedTogether()
     {
-        var ex = Assert.Throws<DndInputException>(() => ArchetypeCatalog.Build("necromancer", 30, "3.5"));
+        var ex = Assert.Throws<DndInputException>(() => ArchetypeCatalog.Build("artificer", 30, "3.5"));
 
-        Assert.Contains("archetype \"necromancer\" is not a party archetype", ex.Message);
+        Assert.Contains("archetype \"artificer\" is not a party archetype", ex.Message);
         Assert.Contains("level 30 is not a character level", ex.Message);
         Assert.Contains("edition \"3.5\" is not an edition", ex.Message);
     }

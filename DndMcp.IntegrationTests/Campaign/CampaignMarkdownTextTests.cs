@@ -1,3 +1,4 @@
+using DndMcp.Formatting;
 using DndMcp.Formatting.Campaign;
 using Xunit;
 
@@ -119,6 +120,24 @@ public sealed class CampaignMarkdownTextTests
         var markdown = "# Short\n" + new string('x', 900);
 
         Assert.Same(markdown, CampaignMarkdownText.Cap(markdown, "ask for less", max: 1_000));
+    }
+
+    [Fact]
+    public void Cap_WithRoomReservedForTheLines_LeavesItFreeAndKeepsItsNote()
+    {
+        // Stage 1 review F-H1: the formatters that cut leave the call's Read as lines room (ResultRoom), so their own note
+        // stays exact and the filter has nothing left to cut; the note still names the ceiling the whole result keeps.
+        var markdown = string.Join("\n", Enumerable.Range(1, 1_000).Select(i => $"- row {i} " + new string('y', 40)));
+
+        using (ResultRoom.Reserve(600))
+        {
+            var capped = CampaignMarkdownText.Cap(markdown, "narrow it");
+
+            Assert.True(capped.Length <= CampaignMarkdownText.MaxChars - 600, $"{capped.Length} characters.");
+            Assert.EndsWith("_Output cut at 24,000 characters; narrow it._", capped, StringComparison.Ordinal);
+        }
+
+        Assert.True(CampaignMarkdownText.Cap(markdown, "narrow it").Length > CampaignMarkdownText.MaxChars - 600);
     }
 
     /// <summary>

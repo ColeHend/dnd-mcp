@@ -13,6 +13,7 @@ using Microsoft.Extensions.AI;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using ChallengeRating = DndMcp.Domain.Encounters.ChallengeRating;
 using DamagePart = DndMcp.Domain.Combat.DamagePartInput;
 using Effect = DndMcp.Domain.Combat.EffectInput;
 using InitiativeRoll = DndMcp.Domain.Combat.InitiativeRollInput;
@@ -145,26 +146,27 @@ public sealed class CombatTools
     // damage is more damage), closed-world.
     [McpServerTool(Name = Tool, Title = "Live combat", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description(
-        "A live fight. Each step returns the initiative table and reminders with the calls that resolve them. HP ticks stay out " +
+        "A live fight. Each step returns the turn order and reminders with the calls that resolve them. HP ticks stay out " +
         "of campaign_history; end writes the sheets back as one undoable batch. The server rolls what you don't give. Actions " +
-        "and their arguments:\n" +
+        "and arguments:\n" +
         "- prepare: name, lair, edition, combatants: a fight for later.\n" +
         "- start: name or encounter (a prepared fight), add_party, lair, edition, combatants, surprised.\n" +
-        "- add: combatants [{srd, character or name; count, hp (\"avg\", \"roll\", \"unknown\", 45), ac, init_bonus, side, hidden, death_saves}].\n" +
-        "- set: combatants already in (hp, ac, init_bonus, side, hidden, death_saves, max_hp_reduction).\n" +
+        "- add: combatants [{srd, character or name; count, hp (\"avg\", \"roll\", \"unknown\", 45), ac, init_bonus, side, hidden, death_saves; " +
+        "custom only: resist, immune, vulnerable, cr, uses {name: n}}].\n" +
+        "- set: combatants already in (hp, ac, init_bonus, side, hidden, death_saves, max_hp_reduction; custom: as add).\n" +
         "- leave: targets (out of the fight).\n" +
         "- initiative: rolls [{combatant, face or total}], surprised; the rest are rolled.\n" +
-        "- next: from (the expected turn-holder).\n" +
+        "- next: from (expected turn-holder).\n" +
         "- prev: one turn back.\n" +
         "- damage: targets, amount, dice or parts [{amount or dice, type}], damage_type, critical, magical, half (saved), raw, knock_out, source.\n" +
         "- heal: targets, amount or dice, temp (temporary HP), item, source.\n" +
-        "- condition: targets, add or remove (conditions, exhaustion, effects), duration (\"1 minute\", \"save ends\", \"until removed\"), " +
+        "- condition: targets, add or remove (conditions, exhaustion, effects), duration, " +
         "source, dc, ability, level, round, effect {ac, resist, immune, vulnerable, except}, resource.\n" +
-        "- concentration: targets, spell, slot_level, duration; drop; total or face for the pending save.\n" +
+        "- concentration: targets, spell, slot_level, duration; drop; total or face (a pending save).\n" +
         "- use: targets, slot_level, pact, resource or item, amount (negative restores).\n" +
         "- legendary: source (the legendary creature), amount, name; resistance (Legendary Resistance).\n" +
         "- death_save: targets, face or total, stable.\n" +
-        "- state: perspective (\"party\", \"character:<slug>\").\n" +
+        "- state: perspective (party, character:<slug>).\n" +
         "- end: outcome, xp, loot [{item, srd, qty, to}], currency [{to, gp, …}], discard, force, dry_run, reason.\n" +
         "Every action takes campaign; all but prepare take encounter (default \"current\"). damage, heal, initiative, concentration " +
         "and death_save take secret.\n" +
@@ -208,7 +210,8 @@ public sealed class CombatTools
         [AIParameterName("knock_out")] bool? knockOut = null,
         [Description(
             "damage, heal: who rolled it; give it for any roll made outside that creature's own turn (legendary actions, reactions, opportunity attacks): " +
-            "without it, damage belongs to the creature whose turn it is. condition: who imposes it. legendary: the legendary creature.")]
+            "without it, damage belongs to the creature whose turn it is. condition: who imposes it; omitted, the turn-holder only where one is " +
+            "needed (charmed, frightened, grappled and a restrained added with it, a duration on the source's turn, concentration or until escape) or on itself. legendary: the legendary creature.")]
         string? source = null,
         [Description("The server's rolls of this call: true keeps them from the party, false shows them. Default: by who rolls.")]
         bool? secret = null,
@@ -426,7 +429,7 @@ public sealed class CombatTools
     // -------------------------------------------------------------------------------------------------------------------
     // Combatants
 
-    private sealed record Addition(int Index, CombatantInput Input, string Where, HpChoice? Hp);
+    private sealed record Addition(int Index, CombatantInput Input, string Where, HpChoice? Hp, ChallengeRating? Cr);
 
     /// <summary>
     /// The <c>combatants</c> of prepare, start and add, checked for what only those take: a null item, a blank srd, an
@@ -468,7 +471,13 @@ public sealed class CombatTools
                 problems.Add(hpProblem);
             }
 
-            additions.Add(new Addition(i, input, where, hp));
+            var (cr, crProblem) = Cr(input.Cr, where);
+            if (crProblem is not null)
+            {
+                problems.Add(crProblem);
+            }
+
+            additions.Add(new Addition(i, input, where, hp, cr));
         }
 
         DslProblems.ThrowIfAny(problems, "combatants");
@@ -506,6 +515,11 @@ public sealed class CombatTools
             Side = a.Input.Side,
             Hidden = a.Input.Hidden ?? false,
             DeathSaves = a.Input.DeathSaves,
+            Resist = StringsOrNull(a.Input.Resist),
+            Immune = StringsOrNull(a.Input.Immune),
+            Vulnerable = StringsOrNull(a.Input.Vulnerable),
+            Cr = a.Cr,
+            Uses = a.Input.Uses,
         }).ToList();
     }
 
@@ -519,7 +533,7 @@ public sealed class CombatTools
         edition => $"in this {edition} fight",
         "Give a monster's ref (e.g. \"2024/monster/ogre\") or its name; for a creature the SRD lacks, add it by name with hp, ac and init_bonus instead of srd.",
         "For a creature not in the SRD, add it by name with hp, ac and init_bonus instead of srd.",
-        name => "For a creature the SRD does not have (it has only some of the Monster Manual), add it by name with hp, ac and init_bonus " +
+        (name, _) => "For a creature the SRD does not have (it has only some of the Monster Manual), add it by name with hp, ac and init_bonus " +
                 $"instead of srd: {{\"name\": \"{name}\", \"hp\": 45, \"ac\": 15, \"init_bonus\": 2}}.");
 
     /// <summary>
@@ -547,6 +561,28 @@ public sealed class CombatTools
 
             default:
                 return (null, $"{where}: hp must be \"avg\", \"roll\", \"unknown\" or a whole number of hit points, e.g. 45.");
+        }
+    }
+
+    /// <summary>
+    /// An entry's <c>cr</c> (K3): a string ("1/2", "5") or a JSON number (0.5, 5), read by its text as
+    /// <c>encounter_difficulty</c>'s is; null when absent. A value that is not a CR is the problem to report, naming the item.
+    /// </summary>
+    private static (ChallengeRating? Cr, string? Problem) Cr(object? cr, string where)
+    {
+        try
+        {
+            return cr switch
+            {
+                null or JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined } => (null, null),
+                JsonElement { ValueKind: JsonValueKind.String } text => (ChallengeRating.Parse(text.GetString()), null),
+                JsonElement { ValueKind: JsonValueKind.Number } number => (ChallengeRating.Parse(number.GetRawText()), null),
+                _ => (null, $"{where}: cr must be a Challenge Rating such as \"1/2\" or 5."),
+            };
+        }
+        catch (DndInputException ex)
+        {
+            return (null, $"{where}: cr {ex.Message}");
         }
     }
 
@@ -606,6 +642,13 @@ public sealed class CombatTools
                     continue;
             }
 
+            var (cr, crProblem) = Cr(input.Cr, where);
+            if (crProblem is not null)
+            {
+                problems.Add(crProblem);
+                continue;
+            }
+
             entries.Add(new SetEntry(address)
             {
                 Hp = hp,
@@ -615,6 +658,11 @@ public sealed class CombatTools
                 Hidden = input.Hidden,
                 DeathSaves = input.DeathSaves,
                 MaxHpReduction = input.MaxHpReduction,
+                Resist = StringsOrNull(input.Resist),
+                Immune = StringsOrNull(input.Immune),
+                Vulnerable = StringsOrNull(input.Vulnerable),
+                Cr = cr,
+                Uses = input.Uses,
             });
         }
 

@@ -4,6 +4,7 @@ using DndMcp.Domain.Core;
 using DndMcp.Domain.Features;
 using DndMcp.Domain.Rules;
 using C = DndMcp.Domain.Simulation.StatBlockValues.Conditions;
+using D = DndMcp.Domain.Combat.CombatValues.Durations;
 using K = DndMcp.Domain.Combat.CombatValues.ReminderKinds;
 using L = DndMcp.Domain.Campaign.CampaignValues.CombatLogKinds;
 using P = DndMcp.Domain.Combat.CombatValues.Purposes;
@@ -152,9 +153,19 @@ public static partial class CombatTracker
                 continue;
             }
 
-            if (current.Conditions.Any(c => CombatConditions.MakesCrits(c.Name)))
+            // In its place before the damage's own lines, but only for a creature the hit leaves alive (review n8): "Grunt 2 is
+            // unconscious: a hit ... is a Critical Hit" said just before "Grunt 2 dies" asked for a critical that no longer counts.
+            var critAt = w.Reminders.Count;
+            var crit = current.Conditions.Any(c => CombatConditions.MakesCrits(c.Name))
+                ? new CombatReminder(K.UnconsciousCrit, current.Id,
+                    $"{current.Name} is {(current.Has(C.Unconscious) ? C.Unconscious : C.Paralyzed)}: {CombatConditions.UnconsciousCrit(w.Edition)}")
+                : null;
+            void RemindCrit()
             {
-                w.Remind(K.UnconsciousCrit, current.Id, $"{current.Name} is {(current.Has(C.Unconscious) ? C.Unconscious : C.Paralyzed)}: {CombatConditions.UnconsciousCrit(w.Edition)}");
+                if (crit is not null && !w.Get(current.Id).Dead)
+                {
+                    w.Reminders.Insert(critAt, crit);
+                }
             }
 
             var request = new DamageRequest
@@ -183,6 +194,7 @@ public static partial class CombatTracker
             if (current.HitPoints(w.Edition) is not { } points)
             {
                 UnknownHpDamage(w, current, request, detail, actor?.Id, rollKey);
+                RemindCrit();
                 continue;
             }
 
@@ -203,9 +215,35 @@ public static partial class CombatTracker
             w.Log(L.Damage, actor?.Id, current.Id, outcome.Total, detail, rollKey);
             w.Notes.Add($"{current.Name}: {outcome.Arithmetic}");
             ApplyDamage(w, current.Id, outcome);
+            RemindCrit();
+            if (outcome.Total > 0)
+            {
+                StillAsleep(w, current.Id);
+            }
         }
 
         return w.Finish();
+    }
+
+    /// <summary>
+    /// Damage left a creature asleep from a condition (Unconscious above 0 HP, not the drop's or a knock-out's): the tracker
+    /// cannot know whether that sleep ends on damage (the SRD Sleep spell, Eyebite, a homebrew sleep), so it says so with
+    /// the call that wakes it (review F-C6). It stayed struck out as defeated, and the next line asked to end the fight.
+    /// </summary>
+    private static void StillAsleep(CombatWork w, string id)
+    {
+        var c = w.Get(id);
+        if (c.Dead || c.Hp is not > 0 || c.MaxHp is not { } max ||
+            !c.Conditions.Any(x => string.Equals(x.Name, C.Unconscious, StringComparison.Ordinal) && x.Duration != D.ZeroHp && !x.KnockOut))
+        {
+            return;
+        }
+
+        w.Remind(
+            K.ConditionEffects,
+            id,
+            $"{c.Name} is still unconscious at {N(c.Hp.Value)}/{N(max)} HP: if what put it to sleep ends when it takes damage (Sleep), remove it:",
+            CombatCalls.Combat("condition", ("targets", new[] { c.Address }), ("remove", new[] { C.Unconscious })));
     }
 
     private static JsonObject PartDetail(int amount, string? type, string? rollKey)

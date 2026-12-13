@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using DndMcp.Domain.Core;
 using DndMcp.Domain.Encounters;
+using DndMcp.Domain.Simulation;
 using DndMcp.Formatting;
 using DndMcp.Hosting;
 using DndMcp.Repository.Campaign;
@@ -418,9 +419,15 @@ public sealed class EncounterTools
         }
 
         ArgumentNullException.ThrowIfNull(index);
-        var docs = SrdMonsterLookup.Resolve(index, request.RefText ?? request.NameText!, editions, Wording(request.Position));
+        var (docs, count, readAs) = CountInName(request, editions, index) ?? Plural(request, editions, index) ??
+                                    (SrdMonsterLookup.Resolve(index, request.RefText ?? request.NameText!, editions, Wording(request)), request.Count, (string?)null);
 
         var notes = new List<string>(docs.Notes);
+        if (readAs is not null)
+        {
+            notes.Insert(0, readAs);
+        }
+
         var resolved = new Dictionary<string, EncounterEntrySide>(StringComparer.Ordinal);
         foreach (var edition in editions)
         {
@@ -450,7 +457,79 @@ public sealed class EncounterTools
             resolved[edition] = new EncounterEntrySide(doc.Name, doc.Ref.ToString(), challenge.ChallengeRating, xp, lairNote);
         }
 
-        return new EncounterEntry(resolved[editions[0]].Name, request.Count, request.Exclude, resolved, notes);
+        return new EncounterEntry(resolved[editions[0]].Name, count, request.Exclude, resolved, notes);
+    }
+
+    /// <summary>
+    /// A count written into a name, "Ogre x3" or "3 ogres", read as balance_simulate reads it (review F-S1, ux.4): when the
+    /// whole name is no monster and the plain one (or its singular, <see cref="SimulationInput.NameForms"/>) is, it is that
+    /// monster with that count and a <c>Read as:</c> line, provided count is 1 (its default) or the same. The refusal's
+    /// template used to score one "Ogre x3" by a CR, a third of the XP. Null when the name carries no count or the plain
+    /// name is no monster either (the lookup's own refusal follows, quoting what was sent).
+    /// </summary>
+    private static (MonsterDocuments Docs, int Count, string? ReadAs)? CountInName(MonsterRequest request, IReadOnlyList<string> editions, SrdIndex index)
+    {
+        if (request.NameText is not { } typed || SimulationInput.CountInName(typed) is not { } parsed || Lookup(typed) is not null)
+        {
+            return null;
+        }
+
+        foreach (var form in SimulationInput.NameForms(parsed.Name))
+        {
+            if (Lookup(form) is not { } docs)
+            {
+                continue;
+            }
+
+            var where = $"monsters item {Number(request.Position)}";
+            var name = docs.ByEdition[editions[0]].Name;
+            if (request.Count != 1 && request.Count != parsed.Count)
+            {
+                throw new DndInputException(
+                    $"{where}: name \"{Echo(typed.Trim())}\" carries a count of {Number(parsed.Count)}, but count is {Number(request.Count)}; give the name alone " +
+                    $"and the count you mean, e.g. {{\"name\": \"{SrdMonsterLookup.JsonText(name)}\", \"count\": {Number(parsed.Count)}}}.");
+            }
+
+            return (docs, parsed.Count, $"Read as: {where} name \"{Echo(typed.Trim())}\" → monster \"{name}\", count {Number(parsed.Count)}.");
+        }
+
+        return null;
+
+        MonsterDocuments? Lookup(string text)
+        {
+            try
+            {
+                return SrdMonsterLookup.Resolve(index, text, editions, Wording(request));
+            }
+            catch (DndInputException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A plural name with no number in it ("ogres", "liches"), read as its singular as balance_simulate reads it (review
+    /// P5.1, <see cref="SrdMonsterLookup.Singular"/>): with count, that many, else one, with a <c>Read as:</c> line either
+    /// way. "ogres" counted one Ogre with no word, and "liches" with a count was refused. Count's default is 1, so a count
+    /// of 1 is read as none given. Null when the name is a ref, carries a count, is an SRD monster's as written ("Swarm of
+    /// Bats"), or has no singular that is one.
+    /// </summary>
+    private static (MonsterDocuments Docs, int Count, string? ReadAs)? Plural(MonsterRequest request, IReadOnlyList<string> editions, SrdIndex index)
+    {
+        if (request.NameText is not { } typed || SimulationInput.CountInName(typed) is not null || SrdMonsterLookup.Singular(index, typed.Trim()) is not { } singular)
+        {
+            return null;
+        }
+
+        var docs = SrdMonsterLookup.Resolve(index, singular, editions, Wording(request));
+        var one = request.Count == 1 ? $" ({SrdMonsterLookup.PluralReadAsOne})" : string.Empty;
+
+        // For both editions, each name when they differ: "goblins" is the 2014 Goblin and the 2024 Goblin Warrior.
+        var names = editions.Select(e => docs.ByEdition[e].Name).Distinct(StringComparer.Ordinal).Count() == 1
+            ? $"\"{docs.ByEdition[editions[0]].Name}\""
+            : string.Join(" / ", editions.Select(e => $"\"{docs.ByEdition[e].Name}\" ({e})"));
+        return (docs, request.Count, $"Read as: monsters item {Number(request.Position)} name \"{Echo(typed.Trim())}\" → monster {names}, count {Number(request.Count)}{one}.");
     }
 
     /// <summary>
@@ -458,14 +537,28 @@ public sealed class EncounterTools
     /// item N", the stat block serves "this 2024 encounter" or "the 2024 maths", and a monster the SRD lacks is given by
     /// its CR, which only this tool takes.
     /// </summary>
-    private static MonsterLookupWording Wording(int position) => new(
-        $"monsters item {position.ToString(CultureInfo.InvariantCulture)}",
+    /// <remarks>
+    /// A name with a count in it that resolves neither way keeps the count out of the label and in the template's count, and
+    /// with close SRD names its example is the first one's ref: {"name": "Ogre x3", "cr": "<its CR>"} scored one ogre.
+    /// </remarks>
+    private static MonsterLookupWording Wording(MonsterRequest request) => new(
+        $"monsters item {request.Position.ToString(CultureInfo.InvariantCulture)}",
         "encounter",
         edition => $"for the {edition} maths too",
         "Give a monster's ref (e.g. \"2024/monster/ogre\"), its name, or a cr.",
         "For a monster not in the SRD, give its cr instead.",
-        name => "For a monster the SRD does not have (it has only some of the Monster Manual), give the CR from its stat block, " +
-                $"with name as a label: {{\"name\": \"{name}\", \"cr\": \"<its CR>\"}}.");
+        (name, close) =>
+        {
+            var parsed = request.Count == 1 && request.NameText is { } typed ? SimulationInput.CountInName(typed) : null;
+            var counted = parsed is not { } p ? string.Empty
+                : close.Count > 0
+                    ? $"The name carries a count: for {Number(p.Count)} of an SRD monster, give its ref alone with count, e.g. {{\"ref\": \"{close[0]}\", \"count\": {Number(p.Count)}}}. "
+                    : $"The name carries a count: for {Number(p.Count)} of an SRD monster, give its name or ref alone with \"count\": {Number(p.Count)}. ";
+            var label = parsed is { } q ? SrdMonsterLookup.JsonText(SrdMonsterLookup.Echo(q.Name)) : name;
+            var count = parsed is { } r ? $", \"count\": {Number(r.Count)}" : string.Empty;
+            return counted + "For a monster the SRD does not have (it has only some of the Monster Manual), give the CR from its stat block, " +
+                   $"with name as a label: {{\"name\": \"{label}\", \"cr\": \"<its CR>\"{count}}}.";
+        });
 
     /// <summary>
     /// A monster given by CR: the XP table's value in every edition, labelled with its name or "CR n monster". In its lair

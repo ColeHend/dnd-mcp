@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dapper;
 using DndMcp.Domain.Campaign;
 using DndMcp.Domain.Core;
@@ -23,15 +24,23 @@ namespace DndMcp.Repository.Campaign.Characters;
 /// </para>
 ///
 /// <para>
-/// <b>Author calls only.</b> Its refusals name the party's handles and the typed handle; a non-author read
+/// <b>Author calls only.</b> Its refusals name the typed handle and the campaign's character handles (the party's first);
+/// a non-author read
 /// (<c>get</c> with a perspective) resolves through <see cref="Read.ReadScope.ResolveEntity"/> instead, whose refusals
 /// never name what that view may not print.
 /// </para>
 /// </summary>
 internal static class CharacterLookup
 {
+    /// <summary>The most handles an unknown-handle refusal lists.</summary>
+    public const int MaxListed = 8;
+
     /// <summary>The character the call names (or the campaign's own, in a player campaign); refused otherwise.</summary>
-    /// <param name="missingHint">A sentence for a handle that names nothing (update: how to create the character).</param>
+    /// <param name="missingHint">
+    /// A sentence for a handle that names nothing (update: how to create the character; a simulator entry: how to enter a
+    /// member with no sheet). Without one, a campaign with no character at all gets <see cref="CreateHint"/>: there is no
+    /// handle to list, so the refusal must still say what to do next.
+    /// </param>
     /// <exception cref="DndInputException">No character given in a DM campaign, a malformed or cross-campaign handle, a handle that names no live character.</exception>
     public static EntityRow Resolve(SqliteConnection connection, CampaignRow campaign, string? character, SqliteTransaction? transaction = null, string? missingHint = null)
     {
@@ -87,10 +96,11 @@ internal static class CharacterLookup
                 $"{{\"ops\": [{{\"op\": \"restore\", \"ref\": \"{deleted.SeqHandle}\"}}], \"campaign\": \"{campaign.Slug}\"}}.");
         }
 
-        var party = PartyHandles(connection, campaign, transaction);
-        var listing = party.Count == 0 ? string.Empty : $" The party: {string.Join(", ", party)}.";
+        var (listing, none) = Listing(connection, campaign, transaction);
+        var hint = missingHint ?? (none ? CreateHint(campaign) : null);
         throw new DndInputException(
-            $"character \"{WriteBatch.Echo(text)}\": no character by that handle in {campaign.Slug}.{(missingHint is null ? string.Empty : " " + missingHint)}{listing}");
+            $"character \"{WriteBatch.Echo(text)}\": no character by that handle in {campaign.Slug}{(none ? ", which has no characters" : string.Empty)}." +
+            $"{(hint is null ? string.Empty : " " + hint)}{listing}");
     }
 
     /// <summary>
@@ -128,7 +138,7 @@ internal static class CharacterLookup
         var party = PartyHandles(connection, campaign, transaction);
         throw new DndInputException(
             $"character is required in a DM campaign: give the character's handle" +
-            (party.Count == 0 ? ", e.g. \"character:bjorn-mountainfell\"." : $", one of the party: {string.Join(", ", party)}."));
+            (party.Count == 0 ? ", e.g. \"character:bjorn-mountainfell\"." : $", one of the party: {Capped(party)}."));
     }
 
     // The one live character whose slug begins with the typed slug and a hyphen (null: none, or more than one).
@@ -141,6 +151,39 @@ internal static class CharacterLookup
             new { campaignId = campaign.Id, kind = CV.Kinds.Character, length = prefix.Length, prefix }, transaction).ToList();
         return candidates.Count == 1 ? candidates[0] : null;
     }
+
+    // An unknown handle's listing (B·F3): the current party's handles, as before (a campaign with a party is addressed by its
+    // party, and D8 keeps a dead or departed member out of that list: the rule stands). With no one in the party, the live
+    // characters' handles instead (those with a sheet first, since a sheet is what campaign_character and a character entry
+    // need): a party-only listing printed nothing there, and the model guessed again. A character with no sheet is marked
+    // "(no sheet)", so a model does not retry a simulation or a sheet action with it and spend another call on the
+    // no-sheet refusal. With no character at all, the refusal says so (None), so the model stops guessing handles. At most
+    // MaxListed, then "and N more". Author refusals only (class summary): every handle here is the author's to see.
+    private static (string Listing, bool None) Listing(SqliteConnection connection, CampaignRow campaign, SqliteTransaction? transaction)
+    {
+        // The party's members are marked "(no sheet)" too (review combat.9): a model picked a sheetless member from the
+        // listing and needed one more refused call. Only whether a sheet exists is read, never the sheet.
+        var members = PartyRoster.Read(connection, campaign, asOfSession: null, transaction, sheets: false).Members;
+        if (members.Count > 0)
+        {
+            var ids = members.Select(m => m.EntityId).ToArray();
+            var withSheet = connection.Query<string>("SELECT entity_id FROM character_sheet WHERE entity_id IN @ids", new { ids }, transaction)
+                .ToHashSet(StringComparer.Ordinal);
+            return ($" The party: {Capped(members.Select(m => withSheet.Contains(m.EntityId) ? m.Handle : m.Handle + " (no sheet)").ToList())}.", false);
+        }
+
+        var characters = connection.Query<string>(
+            "SELECT e.kind || ':' || e.slug || CASE WHEN s.entity_id IS NULL THEN ' (no sheet)' ELSE '' END FROM entity e LEFT JOIN character_sheet s ON s.entity_id = e.id " +
+            "WHERE e.campaign_id = @campaignId AND e.kind = @kind AND e.deleted_at IS NULL ORDER BY s.entity_id IS NULL, e.slug",
+            new { campaignId = campaign.Id, kind = CV.Kinds.Character }, transaction).ToList();
+        return characters.Count == 0 ? (string.Empty, true) : ($" Characters: {Capped(characters)}.", false);
+    }
+
+    // "a, b, c", or past MaxListed "a, …, h, and 3 more".
+    private static string Capped(IReadOnlyList<string> handles) =>
+        handles.Count <= MaxListed
+            ? string.Join(", ", handles)
+            : $"{string.Join(", ", handles.Take(MaxListed))}, and {(handles.Count - MaxListed).ToString("N0", CultureInfo.InvariantCulture)} more";
 
     // The current party's author handles (a refusal's listing): D8's one roster (PartyRoster), so a dead or departed member
     // is never offered as "one of the party", and the order is the roster's. Sheets are not read: only who is in the party.

@@ -5,6 +5,7 @@ using DndMcp.Domain.Core;
 using DndMcp.Repository.Campaign.Characters;
 using DndMcp.Repository.Campaign.Write;
 using DndMcp.Tests.CampaignDb;
+using DndMcp.Tests.CampaignWrite;
 using Xunit;
 
 namespace DndMcp.Tests.CampaignCharacters;
@@ -26,6 +27,29 @@ public sealed class SheetReaderTests
 
     private static SheetGetResult Get(SheetWorld world, string? character, string perspective = "author") =>
         world.Reader.Get(world.Campaign, character, Perspective.Parse(perspective));
+
+    [Fact]
+    public void Get_AuthorHandleThatNamesNothing_SaysWhatToDoNext()
+    {
+        // B·F3 (campaign_character get, and a simulator character entry): "which has no characters" alone was a dead end.
+        // With no hint the refusal gives the call that creates a character; a caller with its own way out (the simulator:
+        // an archetype entry for a member with no sheet) passes it, and it comes before the listing of what exists.
+        using var f = new WriteFixture();
+        var campaign = f.Campaign("Test", "dm", "2024");
+        var reader = new SheetReader(f.Db.Database);
+        const string Hint = "A member with no sheet goes in as an archetype entry.";
+
+        var plain = Assert.Throws<DndInputException>(() => reader.Get(campaign, "character:torch", Perspective.Author)).Message;
+        var hinted = Assert.Throws<DndInputException>(() => reader.Get(campaign, "character:torch", Perspective.Author, Hint)).Message;
+        f.Apply(campaign, new CampaignOpSpec { Op = "upsert", Kind = "character", Name = "Ash", Subtype = "pc", Visibility = "party" });
+        var listed = Assert.Throws<DndInputException>(() => reader.Get(campaign, "character:torch", Perspective.Author, Hint)).Message;
+
+        Assert.Equal("character \"character:torch\": no character by that handle in test, which has no characters. Create the character first: " +
+                     "campaign_write {\"ops\": [{\"op\": \"upsert\", \"kind\": \"character\", \"name\": \"…\"}], \"campaign\": \"test\"}, then update its sheet.",
+            plain);
+        Assert.Equal("character \"character:torch\": no character by that handle in test, which has no characters. " + Hint, hinted);
+        Assert.Equal("character \"character:torch\": no character by that handle in test. " + Hint + " Characters: character:ash (no sheet).", listed);
+    }
 
     [Fact]
     public void Get_HoldingsGainedTogether_AreInTheOrderOfTheirNamesWhateverTheirIds()

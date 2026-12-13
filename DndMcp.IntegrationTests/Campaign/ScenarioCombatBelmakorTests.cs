@@ -596,8 +596,9 @@ public sealed class ScenarioCombatBelmakorTests(ScenarioCombatBelmakorPlay play)
         var text = play.SimulationExplicit;
         Assert.StartsWith("# Fight simulation: Aiden Ironstar, Belmakor Silverwind, Ignis and 2 more entries vs Mummy Lord, Mummy ×2\n\n" +
                           "**The party wins 100%** of 2,000 fights (all 2,000; 95% CI 99.81–100%).\n" +
-                          "Party defeated (every member at 0 HP) 0% (0–0.19%) · draw at round 20 0% (0–0.19%) · a party member dies 0% (0–0.19%) · " +
-                          "a party member is left dying 24.75% (22.91–26.69%).\n", text, StringComparison.Ordinal);
+                          "A party member dies or is left dying: 24.75% (22.91–26.69%) · dies 0% (0–0.19%) · left dying 24.75% (22.91–26.69%).\n", text, StringComparison.Ordinal);
+        Assert.Contains("\nParty defeated (every PC at 0 HP: a TPK unless the enemies leave) 0% (0–0.19%) · draw at round 20 0% (0–0.19%).\n", text, StringComparison.Ordinal);
+        Assert.Contains("*\nEveryone starts at full HP with every resource, as in a fresh fight after a long rest.\n\n### Per combatant", text, StringComparison.Ordinal);
         Assert.Contains("Rounds: mean 1.79 (95% CI 1.77–1.81), median 2, 90th percentile 2.\n", text, StringComparison.Ordinal);
         Assert.Contains("| Belmakor Silverwind | party | build \"Belmakor L12 Bladesinger (fixture)\" (level 12, 2014) | 22 | 110.0 |", text, StringComparison.Ordinal);
         Assert.Contains("| Lieutenant James Torch | party | archetype wizard (level 12, 2014) | 14 | 74.0 |", text, StringComparison.Ordinal);
@@ -645,7 +646,12 @@ public sealed class ScenarioCombatBelmakorTests(ScenarioCombatBelmakorPlay play)
         Assert.Contains("**The party wins 100%** of 2,000 fights", first, StringComparison.Ordinal);
         // Fix F2, review CR03: Vars's sheet records no spell slots, so he casts no Hunter's Mark in the resumed fight. F3,
         // review F2R05: Aiden's (paladin 6 / sorcerer 6) records none either, so his Divine Smite has none, and a note says so.
-        Assert.Contains("a party member is left dying 19.45% (17.77–21.24%).\n", first, StringComparison.Ordinal);
+        Assert.Contains(" · left dying 19.45% (17.77–21.24%).\n", first, StringComparison.Ordinal);
+
+        // Stage 1, 1.4: the encounter form gets the same header; a resumed fight says nobody starts fresh.
+        Assert.Contains("*\nResumed from a live fight: each combatant starts with the live state's HP, conditions and uses left (HP at start in the table).\n\n",
+            first, StringComparison.Ordinal);
+        Assert.DoesNotContain("Everyone starts at full HP", first, StringComparison.Ordinal);
         Assert.Contains("Rounds: mean 1.13 (95% CI 1.11–1.14), median 1, 90th percentile 2.\n", first, StringComparison.Ordinal);
     }
 }

@@ -502,9 +502,14 @@ public static class CombatStore
         var way = encounter.Status == CV.EncounterStatuses.Ended
             ? "restore a backup from the backups directory beside it."
             : $"end the fight writing nothing back, which reads none of it, with {discard}; or restore a backup from the backups directory beside it.";
+        // A value that is well-formed but unknown here is most likely a newer build's (review F-C7): going back to that build
+        // reads it, and a backup would throw away the work done since.
+        var why = CombatJson.MayBeNewer(ex)
+            ? "A newer build of dnd-mcp may have written it: run that build again, which reads it; restoring a backup is not needed. " +
+              $"If no newer build has used this file, the file is damaged; {way}"
+            : $"The value was written by something other than this server, or the file is damaged; {way}";
         return new CampaignStoreUnavailableException(
-            $"{what} in campaign {campaign.Slug} cannot be read ({StoredRows.PathOf(connection)}): {ex.Message} Nothing was changed. The value " +
-            $"was written by something other than this server, or the file is damaged; {way}", ex);
+            $"{what} in campaign {campaign.Slug} cannot be read ({StoredRows.PathOf(connection)}): {ex.Message} Nothing was changed. {why}", ex);
     }
 
     /// <summary>A whole number for messages.</summary>

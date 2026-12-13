@@ -91,7 +91,11 @@ public sealed class CampaignResourceTests : IAsyncLifetime
     {
         var text = await _s.Read("campaign://list");
 
-        Assert.Equal("# Campaigns\n\nNo campaigns yet. The campaign tool creates one (action \"create\").\n", text);
+        Assert.Equal(
+            "# Campaigns\n\nThere are no campaigns yet. Create one with campaign {\"action\": \"create\", \"name\": \"…\", \"role\": \"player\" or " +
+            "\"dm\", \"ruleset\": \"2014\", \"2024\" or \"mixed\"}. " +
+            "Fight odds, encounter difficulty and DPR need no campaign: e.g. balance_simulate with {\"archetype\": \"fighter\", \"level\": 5} entries.\n",
+            text);
         Assert.False(File.Exists(_s.DatabasePath), "reading campaign://list created campaigns.db");
     }
 

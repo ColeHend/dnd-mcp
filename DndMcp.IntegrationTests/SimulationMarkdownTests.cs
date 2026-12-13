@@ -37,6 +37,33 @@ public sealed class SimulationMarkdownTests
     }
 
     [Fact]
+    public void Format_ReadAsLines_ComeFirstInTheNotesAndOtherNotesGiveWayToThem()
+    {
+        // Contract Stage 1 §3.1: a model that does not see how its call was read reports the wrong fight, so the Read as
+        // lines are never cut; the lookup's notes take the room MaxNotes leaves and count the rest.
+        var readAs = Enumerable.Range(1, 3).Select(i => $"Read as: enemies item {i} monster \"Ogre x2\" → monster \"Ogre\", count 2.").ToList();
+        var notes = Enumerable.Range(1, SimulationMarkdown.MaxNotes).Select(i => $"Lookup note {i}.").ToList();
+
+        var text = SimulationMarkdown.Format(Report(5, 10) with { InputNotes = readAs }, seedGiven: true, notes: notes);
+
+        var expected = "### Notes\n\n" + string.Join("\n", readAs.Select(r => "- " + r)) + "\n" +
+                       string.Join("\n", notes.Take(SimulationMarkdown.MaxNotes - 3).Select(n => "- " + n)) + "\n- … and 3 more notes.\n";
+        Assert.Contains(expected, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_MoreReadAsLinesThanTheNotesCap_ShowsEveryOne()
+    {
+        var readAs = Enumerable.Range(1, SimulationMarkdown.MaxNotes + 2).Select(i => $"Read as: line {i}.").ToList();
+
+        var text = SimulationMarkdown.Format(Report(5, 10) with { InputNotes = readAs }, seedGiven: true, notes: ["Lookup note."]);
+
+        Assert.All(readAs, r => Assert.Contains("- " + r + "\n", text, StringComparison.Ordinal));
+        Assert.Contains("- … and 1 more note.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("- Lookup note.", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Format_ReplayLongerThanTheRoom_CutsTheEventsAndKeepsTheSummaryWhole()
     {
         var events = string.Concat(Enumerable.Range(1, 3_000).Select(i => $"  event {i}: something happened to someone\n"));
@@ -113,13 +140,15 @@ public sealed class SimulationMarkdownTests
         {
             AnyPartyDeath = SimulationStatistics.Wilson(1, 1000),
             AnyPartyDying = SimulationStatistics.Wilson(990, 1000),
+            AnyPartyDeadOrDying = SimulationStatistics.Wilson(991, 1000),
             Combatants = [fighter, report.Combatants[1]],
         };
 
         var text = SimulationMarkdown.Format(report, seedGiven: true, notes: []);
 
-        Assert.Contains("a party member dies 0.1% (0.02–0.56%) · a party member is left dying 99% (98.17–99.46%).\n", text, StringComparison.Ordinal);
-        Assert.Contains("their death saves are not rolled, so whether they die is not in the figures.", text, StringComparison.Ordinal);
+        Assert.Contains("dies 0.1% (0.02–0.56%) · left dying 99% (98.17–99.46%).\n", text, StringComparison.Ordinal);
+        Assert.Contains("*Left dying: at 0 HP and not stable when the fight stopped (once a side has nobody above 0 HP); their death saves are " +
+                        "not rolled.*\n", text, StringComparison.Ordinal);
         Assert.Contains("| Dead at end | Dying at end |", text, StringComparison.Ordinal);
         var row = text.Split('\n').Single(l => l.StartsWith("| Fighter | party |", StringComparison.Ordinal));
         Assert.Contains("| 0.1% | 99% |", row, StringComparison.Ordinal);
@@ -128,12 +157,75 @@ public sealed class SimulationMarkdownTests
     }
 
     [Fact]
-    public void Format_NobodyLeftDying_TheHeadlineSaysNothingOfIt()
+    public void Format_NobodyLeftDying_TheHeadlineGivesNoLeftDyingFigure()
     {
         var text = SimulationMarkdown.Format(Report(5, 10), seedGiven: true, notes: []);
 
-        Assert.Contains("a party member dies 0% (0–27.75%).\nRounds: ", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("dying", text.Split("### Per combatant")[0], StringComparison.Ordinal);
+        // The lead figure stays (it is the deaths alone here); no "left dying" figure and no note on it.
+        Assert.Contains("A party member dies or is left dying: 0% (0–27.75%) · dies 0% (0–27.75%).\nParty defeated ", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("left dying ", text.Split("### Per combatant")[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("Left dying", text.Split("### Per combatant")[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_AWipe_LeadsWithDiesOrIsLeftDyingAndSaysDefeatIsATpk()
+    {
+        // Stage 1, 1.4 (D4, lane D's D06): a wipe leaves its members dying, not dead, and their death saves are never
+        // rolled, so sonnet P09 quoted "dies 3.84%" beside a 100% defeat. The line after the win rate leads with the fights
+        // in which a member dies or is left dying, each part beside it, and defeat says what it means at the table.
+        var report = Report(0, 1000);
+        report = report with
+        {
+            AnyPartyDeath = SimulationStatistics.Wilson(38, 1000),
+            AnyPartyDying = SimulationStatistics.Wilson(1000, 1000),
+            AnyPartyDeadOrDying = SimulationStatistics.Wilson(1000, 1000),
+        };
+
+        var lines = SimulationMarkdown.Format(report, seedGiven: true, notes: []).Split('\n');
+
+        Assert.StartsWith("**The party wins 0%** of 1,000 fights", lines[2], StringComparison.Ordinal);
+        Assert.Equal("A party member dies or is left dying: 100% (99.62–100%) · dies 3.8% (2.78–5.17%) · left dying 100% (99.62–100%).", lines[3]);
+        Assert.StartsWith("*Left dying: ", lines[4], StringComparison.Ordinal);
+        Assert.StartsWith("Party defeated (every PC at 0 HP: a TPK unless the enemies leave) 100% (99.62–100%) · draw at round 20 0% (", lines[5], StringComparison.Ordinal);
+        Assert.StartsWith("Rounds: ", lines[6], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_Caveats_SitUnderTheHeadlineBeforeTheMetaLine()
+    {
+        // Stage 1, 1.3: where the numbers are known to be off is said before a model quotes a figure, not in the
+        // assumptions near the end, where lane D found the warnings buried.
+        var report = Report(5, 10) with { Caveats = ["Caveat: one.", "Caveat: two."] };
+
+        Assert.Contains("90th percentile 4.\nCaveat: one.\nCaveat: two.\n\n*2024 rules", SimulationMarkdown.Format(report, seedGiven: true, notes: []), StringComparison.Ordinal);
+        Assert.Contains("90th percentile 4.\n\n*2024 rules", SimulationMarkdown.Format(Report(5, 10), seedGiven: true, notes: []), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_MetaLine_IsFollowedByWhoStartsHow()
+    {
+        // Stage 1, 1.4 (lane C's C04): a result read as "who wins from here" must say whether it started from here.
+        var fresh = SimulationMarkdown.Format(Report(5, 10), seedGiven: true, notes: []);
+        var wounded = SimulationMarkdown.Format(Report(5, 10) with { Start = "Starting state from the entries: Fighter at 20 of 44 HP." }, seedGiven: true, notes: []);
+
+        Assert.Contains("seed 42*\nEveryone starts at full HP with every resource, as in a fresh fight after a long rest.\n\n### Per combatant", fresh, StringComparison.Ordinal);
+        Assert.Contains("seed 42*\nStarting state from the entries: Fighter at 20 of 44 HP.\n\n### Per combatant", wounded, StringComparison.Ordinal);
+        Assert.DoesNotContain("Everyone starts at full HP", wounded, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_TableNote_SaysCopiesShareOneInitiativeRoll_AndDropsTheRestDieBesideARegenerator()
+    {
+        // Stage 1, 1.4 (C03, C05): copies of an entry act on one initiative roll; and a troll at 0 HP is down until its
+        // turn, not dead, so "the rest die at 0 HP" would be untrue beside it.
+        var plain = SimulationMarkdown.Format(Report(5, 10), seedGiven: true, notes: []);
+        var report = Report(5, 10);
+        var troll = SimulationMarkdown.Format(report with { Combatants = [report.Combatants[0], report.Combatants[1] with { RegeneratesFromZero = true }] }, seedGiven: true, notes: []);
+
+        Assert.Contains("copies of an entry are pooled and share one initiative roll.", plain, StringComparison.Ordinal);
+        Assert.Contains("whatever makes death saves (the rest die at 0 HP).", plain, StringComparison.Ordinal);
+        Assert.Contains("whatever makes death saves. Dying at end", troll, StringComparison.Ordinal);
+        Assert.DoesNotContain("the rest die", troll, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -174,7 +266,7 @@ public sealed class SimulationMarkdownTests
         Assert.Contains("%) | 80% (", wins, StringComparison.Ordinal);
         Assert.EndsWith("%) | +10.00 points (+8.04 to +11.96) |", wins, StringComparison.Ordinal);
         Assert.Contains("| Rounds (mean) | 6.20 | 5.70 | −0.50 (−0.54 to −0.46) |", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("left dying", text, StringComparison.Ordinal); // nobody was, in either run
+        Assert.DoesNotContain("left dying", text[text.IndexOf("### Compare", StringComparison.Ordinal)..], StringComparison.Ordinal); // nobody was, in either run
     }
 
     [Fact]
@@ -192,6 +284,12 @@ public sealed class SimulationMarkdownTests
         Assert.EndsWith("%) | +3.20 points (+2.10 to +4.30) |", lines[deaths + 1], StringComparison.Ordinal);
         Assert.Contains("\n\n*Read the deaths with the dying: the dying's death saves are not rolled, and a feature that ends fights sooner " +
                         "leaves them fewer rounds to fail, so fewer deaths beside more left dying is not lives saved.*\n", text, StringComparison.Ordinal);
+
+        // Review pins.4: the death rows lead with dead or dying, as the headline does (D4).
+        Assert.StartsWith("| A party member dies or is left dying | 45% (", lines[deaths - 1], StringComparison.Ordinal);
+        Assert.Contains("%) | 47% (", lines[deaths - 1], StringComparison.Ordinal);
+        Assert.EndsWith("%) | +2.00 points (+1.00 to +3.00) |", lines[deaths - 1], StringComparison.Ordinal);
+        Assert.StartsWith("| Party wins | ", lines[deaths - 2], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -202,8 +300,8 @@ public sealed class SimulationMarkdownTests
         // A kill that deals no damage still counts: Power Word Kill, a Slaying Bow's failed save, a sixth level of exhaustion.
         var text = SimulationMarkdown.Format(Report(5, 10), seedGiven: true, notes: []);
 
-        Assert.Contains("Kills count the other side's deaths it caused (by damage, an outright kill such as Power Word Kill, or a sixth " +
-                        "level of exhaustion); a death from failed death saves (or from regeneration stopped at 0 HP) is credited to no " +
+        Assert.Contains("Kills: the other side's deaths it caused (by damage, an outright kill such as Power Word Kill, or a sixth " +
+                        "level of exhaustion); a death from failed death saves (or regeneration stopped at 0 HP) is credited to no " +
                         "one.\n\n| Combatant |", text, StringComparison.Ordinal);
     }
 
@@ -260,6 +358,9 @@ public sealed class SimulationMarkdownTests
         AnyDyingDifference = dyingWithout == dyingWith
             ? new MeanEstimate(0, 0, 0, 0, 1000)
             : new MeanEstimate((dyingWith - dyingWithout) / 1000.0, 0.0056, 0.021, 0.043, 1000),
+        BaselineAnyDeadOrDying = SimulationStatistics.Wilson(dyingWithout == 0 ? 75 : 450, 1000),
+        VariantAnyDeadOrDying = SimulationStatistics.Wilson(dyingWith == 0 ? 63 : 470, 1000),
+        AnyDeadOrDyingDifference = new MeanEstimate(0.02, 0.005, 0.01, 0.03, 1000),
     };
 
     /// <summary>A small, valid report: one party entry and one enemy entry, the given wins, no optional sections.</summary>
@@ -303,6 +404,7 @@ public sealed class SimulationMarkdownTests
             Draw = SimulationStatistics.Wilson(0, fights),
             AnyPartyDeath = SimulationStatistics.Wilson(0, fights),
             AnyPartyDying = SimulationStatistics.Wilson(0, fights),
+            AnyPartyDeadOrDying = SimulationStatistics.Wilson(0, fights),
             Rounds = new RoundsSummary(new MeanEstimate(3, 0.01, 2.98, 3.02, fights), 3, 4, [0, 0, fights]),
             Combatants = [Entry("Fighter", "party"), Entry("Ogre", "enemies")],
             Warnings = [],

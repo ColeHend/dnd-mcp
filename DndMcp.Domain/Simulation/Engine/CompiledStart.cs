@@ -14,6 +14,18 @@ internal sealed class CompiledStart
     /// <summary>Temporary hit points, replacing the build's start-of-fight grant; null keeps the grant.</summary>
     public int? TempHp { get; init; }
 
+    /// <summary>
+    /// From an entry's own fields (<see cref="CombatantStart.FromEntry"/>): what the start does not name is as in a fresh
+    /// fight, so a no-setup concentration modifier starts up (<c>Fight.ApplyStart</c>).
+    /// </summary>
+    public bool FromEntry { get; init; }
+
+    /// <summary>
+    /// From an entry that gives no <c>current_hp</c>: the fight's own hit points stand (the maximum, or rolled when
+    /// <c>enemy_hp</c> is roll), and <see cref="Hp"/> is not applied.
+    /// </summary>
+    public bool KeepsFreshHp { get; init; }
+
     /// <summary>Kept only for its place in the order: dead the whole fight, out of the outcomes and the report.</summary>
     public bool Placeholder { get; init; }
 

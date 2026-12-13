@@ -924,8 +924,8 @@ public sealed class CampaignDefaultsToolTests
             var entry = schema.GetProperty("properties").GetProperty("party").GetProperty("items");
 
             Assert.Equal(
-                ["ac", "archetype", "build", "character", "count", "death_saves", "edition", "hp", "initiative_bonus", "level", "monster",
-                 "name", "position", "save_proficiencies", "saves"],
+                ["ac", "archetype", "build", "character", "count", "current_hp", "death_saves", "edition", "hp", "initiative_bonus", "level", "monster",
+                 "name", "position", "save_proficiencies", "saves", "temp_hp", "uses_left"],
                 entry.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
             Assert.False(entry.TryGetProperty("required", out _), "An entry field became required.");
         }

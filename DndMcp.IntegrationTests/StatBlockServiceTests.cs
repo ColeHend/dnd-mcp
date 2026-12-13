@@ -76,6 +76,38 @@ public sealed class StatBlockServiceTests : IClassFixture<McpServerHarness>
         Assert.StartsWith("Vampire: the 2024 SRD data splits this stat block into forms (", Assert.Single(notes), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A form's bare slug is a monster name too (lane E's balance_simulate probe with monster "vampire-vampire"). The slug
+    /// is what a ref ends with, so a model copies it from a result or a "Close SRD names" list; the name lookup misses it
+    /// because "Vampire, Vampire Form" is not "vampire vampire", and the refusal then offered `2024/monster/vampire-vampire`
+    /// as a close name, the very thing it had just refused. Each edition uses its own record with that slug.
+    /// </summary>
+    [Theory]
+    [InlineData("vampire-vampire", "2024", "2024/monster/vampire-vampire")]
+    [InlineData("vampire-vampire", "2014", "2014/monster/vampire-vampire")]
+    [InlineData("Vampire-Bat", "2024", "2024/monster/vampire-bat")]
+    [InlineData(" vampire-mist ", "2014", "2014/monster/vampire-mist")]
+    [InlineData("werewolf-hybrid", "2014", "2014/monster/werewolf-hybrid")]
+    [InlineData("wererat-rat", "2024", "2024/monster/wererat-rat")]
+    public async Task ResolveAsync_ABareFormSlug_IsThatFormsStatBlockWithoutNotes(string text, string edition, string expected)
+    {
+        var (block, notes) = await Resolve(text, edition);
+
+        Assert.Equal(expected, block.Ref);
+        Assert.Empty(notes);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ABareSlugNoMonsterHas_IsStillRefusedWithCloseNames()
+    {
+        // The slug reading is a fallback after names, never a new way to fail: a slug that is no monster's keeps the
+        // name refusal and its suggestions.
+        var ex = await Assert.ThrowsAsync<DndInputException>(() => Resolve("vampire-wolf", "2024"));
+
+        Assert.StartsWith("monster: no monster in the 2014 or 2024 SRD is named \"vampire-wolf\". Close SRD names: ", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Wolf (`2024/monster/wolf`)", ex.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ResolveAsync_FormsThatDifferInCr_AreRefusedWithTheFormsListed()
     {

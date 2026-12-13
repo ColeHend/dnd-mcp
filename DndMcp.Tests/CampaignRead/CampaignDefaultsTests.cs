@@ -235,8 +235,11 @@ public sealed class ReadConnectionTests
         foreach (var call in calls)
         {
             var ex = Assert.Throws<DndInputException>(call);
-            // Exactly the refusal: no file path (caller errors carry none), and a call the model can send as printed.
-            Assert.Equal("There is no campaigns.db, so there are no campaigns to read. Create one with campaign {\"action\": \"create\"}.",
+            // Exactly the refusal every call gives with no campaigns (no file means none): no file path (caller errors
+            // carry none), a call the model can send as printed, and what needs no campaign (simulator plan 1.1).
+            Assert.Equal("There are no campaigns yet. Create one with campaign {\"action\": \"create\", \"name\": \"…\", \"role\": \"player\" or " +
+                         "\"dm\", \"ruleset\": \"2024\"}. Fight odds, encounter difficulty and DPR need no campaign: e.g. balance_simulate with " +
+                         "{\"archetype\": \"fighter\", \"level\": 5} entries.",
                 ex.Message);
             Assert.DoesNotContain(db.DirectoryPath, ex.Message, StringComparison.Ordinal);
         }

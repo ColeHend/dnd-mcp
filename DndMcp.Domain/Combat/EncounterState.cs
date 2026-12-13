@@ -116,6 +116,9 @@ public sealed record CombatantState
     /// <summary>The whole normalized stat block at add (in-lair counts not applied), or null.</summary>
     public StatBlock? StatBlock { get; init; }
 
+    /// <summary>A custom combatant's defences and CR (K3; stored in the <c>statblock</c> column), or null. Never set with <see cref="StatBlock"/>.</summary>
+    public CustomStats? Custom { get; init; }
+
     /// <summary>The initiative total (decimals reorder ties), or null: not in the order yet.</summary>
     public double? Initiative { get; init; }
 

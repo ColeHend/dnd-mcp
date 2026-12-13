@@ -767,4 +767,224 @@ public sealed class SimulationStartTests
         Assert.Equal(0, compare.WinDifference.Mean);
         Assert.Equal(0, compare.RoundsDifference.Mean);
     }
+
+    // ------------------------------------------------------------------------------------------------------------------
+    // An entry's own start (contract Stage 1, 1.7 and 1.13): current_hp, temp_hp and uses_left on a balance_simulate entry.
+    // Everything it does not name is as in a fresh fight, and a name that matches nothing is refused with the entry's keys.
+    // ------------------------------------------------------------------------------------------------------------------
+
+    private static SimulationCombatant Archetype(string archetype, int level, string edition = "2024", int? currentHp = null, int? tempHp = null,
+                                                 Dictionary<string, int>? usesLeft = null, int? hp = null, int? count = null) =>
+        new(new CombatantSpec { Archetype = archetype, Level = level, Edition = edition, CurrentHp = currentHp, TempHp = tempHp, UsesLeft = usesLeft, Hp = hp, Count = count });
+
+    private static SimulationCombatant WithEntryStart(SimulationCombatant combatant, int? currentHp = null, int? tempHp = null, Dictionary<string, int>? usesLeft = null) =>
+        combatant with { Spec = combatant.Spec with { CurrentHp = currentHp, TempHp = tempHp, UsesLeft = usesLeft } };
+
+    [Fact]
+    public void Begin_EntryCurrentHp_StartsThereAndHealingRestoresUpToTheMaximum()
+    {
+        // P12: "fighter at 20/44 HP". Lowering hp instead lowered the maximum, so healing stopped at 20.
+        var fight = Begin([WithEntryStart(Fighter, currentHp: 20), Cleric], [Ogre]);
+        var fighter = fight.Named("Fighter");
+        Assert.Equal((20, 40, 20), (fighter.Hp, fighter.MaxHp, fighter.StartHp));
+        fight.Heal(fight.Named("Cleric"), fighter, 100, "Healing Word");
+        Assert.Equal(40, fighter.Hp);
+    }
+
+    [Fact]
+    public void Begin_EntryCurrentHpOnAnArchetype_KeepsTheArchetypesMaximum()
+    {
+        var fighter = Begin([Archetype("fighter", 5, currentHp: 12, tempHp: 5)], [Ogre]).Named("Fighter");
+        Assert.Equal((12, 49, 5), (fighter.Hp, fighter.MaxHp, fighter.TempHp));
+    }
+
+    [Fact]
+    public void Begin_EntryCurrentHpZero_IsDownAndDying()
+    {
+        var fighter = Begin([WithEntryStart(Fighter, currentHp: 0), Cleric], [Ogre]).Named("Fighter");
+        Assert.True(fighter.Down && !fighter.Stable && !fighter.Dead && fighter.Has(Cond.Prone));
+    }
+
+    [Fact]
+    public void Begin_EntryStart_KeepsAFreshFightsHexUpAndHeld()
+    {
+        // A live state that names no concentration lost its Hex (above); an entry's own start names none because it is a
+        // fresh fight, where the warlock's Hex is up from the start.
+        var warlock = SimKit.Pc("""{ "name": "Warlock", "preset": "warlock_baseline", "level": 5 }""", hp: 38, ac: 13, name: "Warlock");
+        var held = Begin([WithEntryStart(warlock, currentHp: 10)], [Ogre]).Named("Warlock");
+        var number = held.Pc!.Build.ConcentrationNumber;
+        Assert.True(held.ConcentrationToken != 0 && held.Pc.Active[number] && held.ConcentrationDeactivates);
+
+        var down = Begin([WithEntryStart(warlock, currentHp: 0), Fighter], [Ogre]).Named("Warlock");
+        Assert.True(down.ConcentrationToken == 0 && !down.Pc!.Active[number]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("roll")]
+    public void Run_EntryStartThatChangesNothing_FightsTheSameFightsAsNoStart(string? enemyHp)
+    {
+        // Full uses named, no current_hp: the same fights to the die (no seeding draws, an enemy's rolled HP is still rolled,
+        // the Hex still starts up), so a start that names a few things changes only those.
+        var warlock = SimKit.Pc("""{ "name": "Warlock", "preset": "warlock_baseline", "level": 5 }""", hp: 38, ac: 13, name: "Warlock");
+        var plain = Simulator.Run(SimKit.Spec([Archetype("fighter", 5), warlock], [SimKit.Monster(TestStatBlocks.AdultRedDragon)], iterations: 400, enemyHp: enemyHp), 8);
+        var seeded = Simulator.Run(SimKit.Spec(
+            [Archetype("fighter", 5, usesLeft: new() { ["Action Surge"] = 1 }), WithEntryStart(warlock, tempHp: 0)],
+            [WithEntryStart(SimKit.Monster(TestStatBlocks.AdultRedDragon), usesLeft: new() { ["Fire Breath"] = 1 })], iterations: 400, enemyHp: enemyHp), 8);
+        Assert.Equal(JsonSerializer.Serialize(plain.Combatants), JsonSerializer.Serialize(seeded.Combatants));
+        Assert.Equal(JsonSerializer.Serialize(new { plain.PartyWins, plain.Rounds }), JsonSerializer.Serialize(new { seeded.PartyWins, seeded.Rounds }));
+        Assert.True(seeded.Resumed);
+    }
+
+    [Fact]
+    public void Begin_EntryUsesLeft_SetFeaturesAndRecharges()
+    {
+        var fighter = Begin([Archetype("fighter", 5, usesLeft: new() { ["action surge"] = 0, ["Second Wind"] = 1 })], [Ogre]).Named("Fighter");
+        var labels = fighter.Pc!.Build.Resources.Select(r => r.Label).ToList();
+        Assert.Equal((0, 1), (fighter.Pc.UsesLeft[labels.IndexOf("Action Surge")], fighter.Pc.UsesLeft[labels.IndexOf("Second Wind")]));
+
+        var dragon = Begin([Fighter], [WithEntryStart(SimKit.Monster(TestStatBlocks.AdultRedDragon), usesLeft: new() { ["Fire Breath"] = 0 })]).Named("Adult Red Dragon");
+        Assert.False(dragon.RechargeReady[dragon.T.LimitedNames.ToList().IndexOf("Fire Breath")]);
+    }
+
+    [Theory]
+    [InlineData("wizard", 5, "2024", "slot:3", 1, "Fireball", 1)] // 2 third-level slots; one left
+    [InlineData("wizard", 7, "2024", "Slot 3", 0, "Fireball", 1)] // 3rd and up fund it: the 4th-level slot is still there
+    [InlineData("bard", 5, "2014", "slot_2", 0, "Shatter", 2)] // 2nd and up: the two 3rd-level slots are left
+    [InlineData("paladin", 5, "2024", "slot:1", 0, "Divine Smite", 3)] // 2 second-level slots + the 2024 free smite
+    [InlineData("paladin", 5, "2014", "slot:2", 0, "Divine Smite", 4)]
+    [InlineData("cleric", 5, "2024", "slot:1", 2, "Healing Word", 2)] // exactly the 1st-level slots
+    public void Begin_ArchetypeSlotKeys_BecomeTheUsesOfTheSpellsTheyPayFor(string archetype, int level, string edition, string key, int left, string spell, int uses)
+    {
+        var member = Begin([Archetype(archetype, level, edition, usesLeft: new() { [key] = left })], [Ogre]).Creatures[0];
+        Assert.Equal(uses, member.Pc!.UsesLeft[member.Pc.Build.Resources.Select(r => r.Label).ToList().IndexOf(spell)]);
+    }
+
+    [Theory]
+    [InlineData("cleric", 5, "2024", "slot:3", "Spirit Guardians")]
+    [InlineData("druid", 5, "2024", "slot:3", "Call Lightning")]
+    [InlineData("warlock", 5, "2024", "slot:3", "Hex")] // Pact Magic: two 3rd-level slots at warlock 5
+    [InlineData("ranger", 5, "2014", "slot:1", "Hunter's Mark")]
+    public void Begin_ArchetypeWithNoSlotForItsOnceAFightSpell_DoesNotCastIt(string archetype, int level, string edition, string key, string spell)
+    {
+        var slots = edition == "2014" && archetype == "ranger"
+            ? new Dictionary<string, int> { [key] = 0, ["slot:2"] = 0 }
+            : new Dictionary<string, int> { [key] = 0 };
+        var member = Begin([Archetype(archetype, level, edition, usesLeft: slots)], [Ogre]).Creatures[0];
+        var pc = member.Pc!;
+        var numbers = StartPreparation.UnavailableNumbers(member.T, spell);
+        Assert.True(numbers.Modifiers.Count + numbers.Attacks.Count > 0, $"{spell} is no modifier or attack of the {archetype}");
+        Assert.All(numbers.Modifiers, n => Assert.True(pc.Blocked[n] && !pc.Active[n]));
+        Assert.Equal(0, member.ConcentrationToken);
+    }
+
+    [Fact]
+    public void Run_EntryStart_IsSaidInTheReportsStartLineWithWhatTheSlotsPaidFor()
+    {
+        // Stage 1, 1.4: who starts how is the answer's premise, so it is the header's start line (SimulationReport.Start),
+        // not an assumption near the end; the assumptions no longer repeat it.
+        var report = Simulator.Run(SimKit.Spec(
+            [Archetype("fighter", 5, currentHp: 20, hp: 44), Archetype("wizard", 5, currentHp: 5, tempHp: 3, usesLeft: new() { ["slot:3"] = 0 })],
+            [Ogre], iterations: 200), 2);
+        Assert.Equal(
+            "Starting state from the entries: Fighter at 20 of 44 HP; Wizard at 5 of 37 HP, with 3 temporary HP, with uses left slot:3 0 → Fireball 0 uses. " +
+            "Everyone else starts at full HP with every resource; HP at start and HP lost count from that start, and healing can restore up to each maximum.",
+            report.Start);
+        Assert.DoesNotContain(report.Assumptions, a => a.Contains("Starting state", StringComparison.Ordinal) || a.Contains("live state", StringComparison.Ordinal));
+        Assert.Equal((20, 5), (report.Combatants[0].MaxHp, report.Combatants[1].MaxHp));
+        Assert.True(report.Resumed);
+    }
+
+    [Fact]
+    public void Run_CompareWithAnEntryStart_TheVariantStartsFromTheSameState()
+    {
+        var feature = SimKit.Feature("""{ "name": "Nothing", "modifiers": [{ "kind": "to_hit", "name": "Zero", "amount": 0 }] }""");
+        var spec = SimKit.Spec([Archetype("wizard", 5, currentHp: 6, usesLeft: new() { ["slot:3"] = 0 })], [Ogre], iterations: 1_000,
+            compare: new CompareSpec { Member = 1, Feature = feature });
+        var compare = Simulator.Run(spec, 5).Compare!;
+        Assert.Equal(compare.BaselineWins.Count, compare.VariantWins.Count);
+        Assert.Equal(0, compare.RoundsDifference.Mean);
+    }
+
+    [Theory]
+    [InlineData(50, null, null, "party item 1 (Fighter): current_hp is 50, above its hit point maximum, 40 (its hp); give current_hp 40 or less, or set hp to give it a higher maximum.")]
+    [InlineData(-1, null, null, "party item 1 (Fighter): current_hp is -1; it is 0 (down, making death saves) to its hit point maximum, 40.")]
+    [InlineData(null, -2, null, "party item 1 (Fighter): temp_hp is -2; it is 0 to 5,000.")]
+    // Review pins.7: every number thousands separated, as the bound beside it is (contract 3.5).
+    [InlineData(null, 6000, null, "party item 1 (Fighter): temp_hp is 6,000; it is 0 to 5,000.")]
+    [InlineData(1500, null, null, "party item 1 (Fighter): current_hp is 1,500, above its hit point maximum, 40 (its hp)")]
+    [InlineData(null, null, 2, "party item 1 (Fighter): current_hp is one creature's, but count is 2; give that creature an entry of its own with count 1 (and the others another entry, count 1).")]
+    public void Prepare_EntryStartOutOfRange_IsRefusedWithAFix(int? currentHp, int? tempHp, int? count, string expected)
+    {
+        var fighter = Fighter with { Spec = Fighter.Spec with { CurrentHp = currentHp ?? (count is null ? null : 10), TempHp = tempHp, Count = count } };
+        Assert.Contains(expected, Refusal(SimKit.Spec([fighter], [Ogre])));
+    }
+
+    [Fact]
+    public void Prepare_EntryCurrentHpAboveAnArchetypesOrStatBlocksMaximum_NamesWhereTheMaximumComesFrom()
+    {
+        var message = Refusal(SimKit.Spec([Archetype("fighter", 5, currentHp: 60)], [WithEntryStart(Ogre, currentHp: 70)]));
+        Assert.Contains("party item 1 (fighter): current_hp is 60, above its hit point maximum, 49 (the level 5 fighter archetype's); give current_hp 49 or less", message);
+        Assert.Contains("enemies item 1 (Ogre): current_hp is 70, above its hit point maximum, 59 (the Ogre stat block's); give current_hp 59 or less", message);
+    }
+
+    [Fact]
+    public void Prepare_EntryMonsterAtZero_IsRefusedInTheEntrysWords()
+    {
+        Assert.Contains(
+            "enemies item 1 (Ogre): current_hp is 0, but it makes no death saves and dies at 0 HP; give current_hp 1 or more, leave it out of the fight, or give death_saves true",
+            Refusal(SimKit.Spec([Fighter], [WithEntryStart(Ogre, currentHp: 0)])));
+    }
+
+    [Fact]
+    public void Prepare_EntryUsesLeftNamingNothing_IsRefusedListingItsKeys()
+    {
+        // A live state's unmatched names start fresh with an assumption line (above); a model's own are refused, so it can fix them.
+        // Review F-S4: a use the archetype's slots pay for says which, so a model does not give both.
+        var message = Refusal(SimKit.Spec([Archetype("wizard", 5, usesLeft: new() { ["3rd-level slots"] = 0, ["Arcane Recovery"] = 1 })], [Ogre]));
+        Assert.Contains("party item 1 (wizard): uses_left \"3rd-level slots\", \"Arcane Recovery\" are none of its limited uses or spell slots; " +
+                        "its keys are \"Fireball\" (2, paid from slot:3), \"slot:1\" (4), \"slot:2\" (3), \"slot:3\" (2).", message);
+        Assert.Contains("party item 1 (Fighter): uses_left \"slot:3\" is none of its limited uses or spell slots; it has none the simulation counts, so leave uses_left out.",
+            Refusal(SimKit.Spec([WithEntryStart(Fighter, usesLeft: new() { ["slot:3"] = 1 })], [Ogre])));
+    }
+
+    [Theory]
+    // Review F-S4: a slot key and the use it pays for, both given, contradicted each other ({"Fireball": 2, "slot:3": 0}
+    // still cast Fireball, and the start line said the slot paid for nothing); either order is refused, naming both.
+    [InlineData("Fireball", "slot:3")]
+    [InlineData("slot:3", "Fireball")]
+    public void Prepare_EntryUsesLeftGivingASlotKeyAndAUseItPaysFor_IsRefused(string first, string second)
+    {
+        var usesLeft = new Dictionary<string, int> { [first] = first == "Fireball" ? 2 : 0, [second] = second == "Fireball" ? 2 : 0 };
+        Assert.Contains("party item 1 (wizard): uses_left gives both \"Fireball\" and \"slot:3\", but \"slot:3\" pays for Fireball; give one of them: " +
+                        "\"slot:3\" for the slots left, or \"Fireball\" for its uses left.",
+            Refusal(SimKit.Spec([Archetype("wizard", 5, usesLeft: usesLeft)], [Ogre])));
+    }
+
+    [Fact]
+    public void Prepare_EntrySlotKeySpelledAnotherWay_HasAReadAsLine()
+    {
+        // Review ux.6: "slot 3" was read as "slot:3" with no line; letter case alone is no repair.
+        var spaced = Simulator.Run(SimKit.Spec([Archetype("wizard", 5, usesLeft: new() { ["slot 3"] = 0 })], [Ogre], iterations: 20), 1);
+        Assert.Equal(["Read as: party item 1 (wizard) uses_left \"slot 3\" → \"slot:3\"."], spaced.InputNotes);
+        Assert.Empty(Simulator.Run(SimKit.Spec([Archetype("wizard", 5, usesLeft: new() { ["Slot:3"] = 0 })], [Ogre], iterations: 20), 1).InputNotes);
+    }
+
+    [Theory]
+    [InlineData("slot:3", 3, "party item 1 (wizard): uses_left \"slot:3\" is 3, but a level 5 wizard has 2 level 3 slots; give 0 to 2.")]
+    [InlineData("Fireball", 5, "party item 1 (wizard): uses_left \"Fireball\" is 5, but it has 2 uses in a fresh fight; give 0 to 2.")]
+    [InlineData("", 1, "party item 1 (wizard): uses_left has a blank name; give each feature's name, or a slot key such as \"slot:3\".")]
+    [InlineData("Fireball", -1, "party item 1 (wizard): uses_left \"Fireball\" is -1; it is 0 (none left) or more.")]
+    public void Prepare_EntryUsesLeftOutOfRange_IsRefused(string key, int uses, string expected)
+    {
+        Assert.Contains(expected, Refusal(SimKit.Spec([Archetype("wizard", 5, usesLeft: new() { [key] = uses })], [Ogre])));
+    }
+
+    [Fact]
+    public void Prepare_EntryFieldsOnAnEntryThatAlreadyHasALiveStart_AreRefused()
+    {
+        var both = Seed(WithEntryStart(Fighter, currentHp: 5), new CombatantStart { Hp = 7 });
+        Assert.Contains("party item 1 (Fighter): current_hp sets how a fresh entry starts, but this entry already starts from the live fight; leave it out.",
+            Refusal(SimKit.Spec([both], [Ogre])));
+    }
 }

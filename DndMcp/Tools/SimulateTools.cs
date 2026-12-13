@@ -14,6 +14,7 @@ using DndMcp.Formatting.Campaign;
 using DndMcp.Hosting;
 using DndMcp.Repository.Campaign.Characters;
 using DndMcp.Repository.Campaign.Combat;
+using DndMcp.Repository.Srd.Index;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
@@ -86,6 +87,20 @@ public sealed class SimulateTools
     private const string EntryExample = "{\"monster\": \"Ogre\", \"count\": 3}";
 
     /// <summary>
+    /// The smallest call that runs, which the description opens with (contract Stage 1, 1.2): a model that read "my party"
+    /// as needing a campaign, or the example as needing every field, told the user the simulator did not work (Stage 0).
+    /// </summary>
+    internal const string SmallestCall = "{\"party\": [{\"archetype\": \"fighter\", \"level\": 5}], \"enemies\": [{\"monster\": \"ogre\"}]}";
+
+    /// <summary>
+    /// The way out a <c>character</c> entry has that a campaign call does not (Stage 1, lane C's C-1): a party member with no
+    /// sheet, or a handle that names nobody, can still fight as a class archetype, which needs no sheet and no campaign. The
+    /// sheet lookup prints it in place of "create the character first" when the campaign has no characters, and before the
+    /// list of handles otherwise; the no-sheet refusal offers it beside making a sheet.
+    /// </summary>
+    internal const string ArchetypeInstead = TrackerSimulation.ArchetypeInstead;
+
+    /// <summary>
     /// The threads the fights may use: every core but one (at least one). Reading it the first time also raises the
     /// thread pool's minimum to four above the core count, once per process, so the pool hands out the threads the
     /// fights leave free at once rather than injecting them one every half second or so after it sees starvation: the
@@ -154,30 +169,31 @@ public sealed class SimulateTools
     // Not idempotent: without a seed the same call draws new dice. Closed-world: the SRD data this binary ships.
     [McpServerTool(Name = "balance_simulate", Title = "Simulate a fight", ReadOnly = true, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description(
-        "Monte Carlo simulation of a D&D 5e fight: a party vs enemies, fought thousands of times. Gives P(party wins) with a 95% " +
-        "CI, P(defeat), P(draw), P(a party member dies), rounds and per combatant: dropped, dead, HP lost, damage dealt and taken, " +
-        "kills, resources used; what the simulation leaves out; the assumptions. Exact damage per round: balance_dpr; the books' " +
-        "XP difficulty: encounter_difficulty.\n" +
-        "- encounter: a stored fight (\"current\", \"last\" or its name): its combatants are the sides (party, enemies append); " +
-        "from_state: true resumes the live fight from its HP, slots, conditions and turn.\n" +
+        "Monte Carlo fights of a D&D 5e party vs enemies. Needs no campaign or sheets: class and level are enough.\n" +
+        "Example: " + SmallestCall + "\n" +
+        "Gives P(party wins) with a 95% CI, P(defeat), P(draw), P(a party member dies or is left dying), rounds, per combatant damage, " +
+        "HP lost, kills and resources used, what it leaves out, assumptions. Exact DPR: balance_dpr; XP difficulty: " +
+        "encounter_difficulty.\n" +
         "- party, enemies: lists of entries, each exactly one of:\n" +
-        "  - archetype: fighter, barbarian, paladin, ranger, rogue, monk, cleric, druid, wizard, sorcerer, warlock or bard " +
-        "(subclass-free), with level 1-20 and edition;\n" +
-        "  - monster: an SRD monster's name or ref (\"Ogre\");\n" +
-        "  - build: a build as balance_dpr takes it, with hp and ac (save_proficiencies optional);\n" +
+        "  - archetype: fighter, barbarian, paladin, ranger, rogue, monk, cleric, druid, wizard, sorcerer, warlock or " +
+        "bard, with level 1-20 and edition; subclass-free (subclass features need a build);\n" +
+        "  - monster: an SRD monster's name or ref;\n" +
+        "  - build: as balance_dpr takes it, with hp and ac;\n" +
         "  - character: a campaign character with a sheet (\"character:torch\").\n" +
-        "  Per entry also: count (1-20), name, hp, ac, saves, initiative_bonus, position (\"front\" or \"back\"), death_saves.\n" +
-        "- campaign: whose encounter and characters (default the active one).\n" +
-        "- iterations: default 10,000 (max 100,000); or precision: run until P(win)'s 95% half-width is at most this.\n" +
-        "- seed: repeats a result exactly (default: random, shown).\n" +
-        "- round_cap (default 20, then a draw), edition (default the party's, else the campaign's), surprise (\"party\" or " +
-        "\"enemies\"), enemy_hp (\"average\" or \"roll\").\n" +
-        "- policies: {party: focus_fire|spread|threat, enemies: spread|focus_fire|threat|healer_first|break_concentration, " +
-        "legendary_resistance, healing, finish_downed, pcs_win_ties}.\n" +
-        "- replay: one fight's number, shown turn by turn.\n" +
-        "- compare: {member: a party entry's position (1-based), feature: as balance_compare's}: the fights with and without it.\n" +
-        "- rulings: as balance_dpr's.\n" +
-        "Example: " + Example)]
+        "  Per entry also: count (1-20, e.g. {\"monster\": \"ogre\", \"count\": 3}), name, hp, ac, saves, initiative_bonus, " +
+        "position (front or back), death_saves; with count 1, current_hp, temp_hp, uses_left.\n" +
+        "- encounter: a stored fight (\"current\", \"last\" or its name) as the sides (party, enemies append); from_state: " +
+        "true resumes the live fight from its HP, slots, conditions and turn. campaign: whose (default the active one).\n" +
+        "- iterations: default 10,000 (max 100,000); or precision: run until P(win)'s 95% half-width is at most this. " +
+        "seed: repeats a result exactly.\n" +
+        "- round_cap (default 20, then a draw), edition (default the party's, else the campaign's), surprise (\"party\" " +
+        "or \"enemies\"), enemy_hp (\"average\" or \"roll\").\n" +
+        "- policies: {party: focus_fire|spread|threat, enemies: " +
+        "spread|focus_fire|threat|healer_first|break_concentration, legendary_resistance, healing, finish_downed, " +
+        "pcs_win_ties}.\n" +
+        "- replay: a fight's number, shown turn by turn.\n" +
+        "- compare: {member: 1-based party position, feature: as balance_compare's}: the same fights with and without it.\n" +
+        "- rulings: as balance_dpr's.")]
     public async Task<string> Simulate(
         [Description("The party: entries with archetype (+ level), monster, build (+ hp, ac) or character, and count, e.g. " +
                      "[{\"archetype\": \"fighter\", \"level\": 5, \"count\": 4}]. With encounter: added to its party.")]
@@ -272,7 +288,7 @@ public sealed class SimulateTools
         var partyEntries = call.Party ?? [];
         var enemyEntries = Enemies(call.Enemies);
         var edition = call.Edition;
-        var fightEdition = Edition(edition);
+        var fightEdition = CallEdition(edition);
 
         // The campaign is read only when the call names a part of one (contract §6.11, D7): an encounter, a character entry,
         // or the campaign itself. Then everything the call takes from a campaign comes from THAT campaign
@@ -311,6 +327,23 @@ public sealed class SimulateTools
 
         var partyEdition = simulation?.Edition ?? PartyEdition(partyEntries);
 
+        // Lines on how the call was read (contract Stage 1 §3.1), the host's own: a count in a monster's name, a stat block
+        // from another edition or under another name, precision over iterations. They go first in the result's notes.
+        var readAs = new List<string>();
+        string LookupEdition(CombatantSpec entry) =>
+            CallEdition(entry.Edition) ?? fightEdition ?? partyEdition ?? (edition is null ? campaign.MonsterFallback() : DslValues.Editions.Default);
+
+        readAs.AddRange(LoweredHp(call.Party ?? [], "party", LookupEdition));
+        readAs.AddRange(LoweredHp(Enemies(call.Enemies), "enemies", LookupEdition));
+
+        partyEntries = Unquoted(partyEntries, "party", readAs);
+        enemyEntries = Unquoted(enemyEntries, "enemies", readAs);
+        var countProblems = new List<string>();
+        var counted = new Dictionary<(string List, int Item), (string Typed, int Count, bool OneAssumed)>();
+        partyEntries = await CountsInNamesAsync(partyEntries, "party", LookupEdition, counted, countProblems, progress, cancellationToken);
+        enemyEntries = await CountsInNamesAsync(enemyEntries, "enemies", LookupEdition, counted, countProblems, progress, cancellationToken);
+        DslProblems.ThrowIfAny(countProblems, "simulation");
+
         var sides = new[] { (List: "party", Entries: partyEntries), (List: "enemies", Entries: enemyEntries) };
         var requests = new List<(int Side, int Item, StatBlockRequest Request)>();
         for (var side = 0; side < sides.Length; side++)
@@ -327,9 +360,8 @@ public sealed class SimulateTools
                             $"{where}: monster is empty; give an SRD monster's name or ref, e.g. {EntryExample}, or use build or archetype instead.");
                     }
 
-                    var lookupEdition = Edition(entry.Edition) ?? fightEdition ?? partyEdition ??
-                                        (edition is null ? campaign.MonsterFallback() : DslValues.Editions.Default);
-                    requests.Add((side, item, new StatBlockRequest(monster, lookupEdition, Wording(where))));
+                    var lookupEdition = LookupEdition(entry);
+                    requests.Add((side, item, new StatBlockRequest(monster, lookupEdition, Wording(where, entry, lookupEdition))));
                 }
             }
         }
@@ -339,11 +371,55 @@ public sealed class SimulateTools
             : await _statBlocks.ResolveAsync(requests.Select(r => r.Request).ToList(), progress, cancellationToken);
 
         var blocks = new Dictionary<(int Side, int Item), StatBlock>();
-        var notes = new List<string>();
         for (var i = 0; i < requests.Count; i++)
         {
             blocks[(requests[i].Side, requests[i].Item)] = resolved[i].Block;
-            notes.AddRange(resolved[i].Notes);
+        }
+
+        // The fight's rules as the Domain will settle them: the call's edition, the encounter's, the first party entry's,
+        // else (a party led by a monster) that monster's stat block's, else 2024.
+        var fightRules = fightEdition ?? partyEdition ??
+                         (partyEntries.Length > 0 && blocks.TryGetValue((0, 0), out var leader) && simulation is null ? leader.Edition : DslValues.Editions.Default);
+        var notes = new List<string>();
+        var byRef = new List<(string Where, string Edition, string Line)>();
+        for (var i = 0; i < requests.Count; i++)
+        {
+            var (side, item, request) = requests[i];
+            var entry = sides[side].Entries[item];
+            var where = Where(sides[side].List, item, entry, withName: false);
+            var count = counted.TryGetValue((sides[side].List, item), out var c) ? c : ((string Typed, int Count, bool OneAssumed)?)null;
+            var line = MonsterReadAs(where, entry, request, resolved[i].Block, fightRules, count);
+            if (line is not null && count is null && request.RefOrName.Contains('/', StringComparison.Ordinal))
+            {
+                byRef.Add(($"{where} {resolved[i].Block.Name}", resolved[i].Block.Edition, line));
+            }
+            else if (line is not null)
+            {
+                readAs.Add(line);
+            }
+
+            // The lookup's own note on another edition's stat block says what the Read as line now says.
+            notes.AddRange(line is null ? resolved[i].Notes : resolved[i].Notes.Where(n => !SaysOtherEdition(n, resolved[i].Block)));
+        }
+
+        // Many refs from the other edition (a fight of mixed SRD monsters) make one line, not a line each: these lines are never
+        // capped, and twenty of them pushed the result past its ceiling. The line still names each monster with its item
+        // ("enemies items 1 Ogre, 3 Goblin and 4 Orc"), as the orchestrator asked when it accepted the shared line (F-S6).
+        if (byRef.Count <= 2)
+        {
+            readAs.AddRange(byRef.Select(r => r.Line));
+        }
+        else
+        {
+            readAs.AddRange(byRef.GroupBy(r => r.Edition).Select(g =>
+                $"{SimulationInput.ReadAsPrefix}{g.Count().ToString(CultureInfo.InvariantCulture)} monsters given by {g.Key} ref ({Items(g.Select(r => r.Where))}) → " +
+                $"their {g.Key} stat blocks, as the refs say, in this {fightRules} fight."));
+        }
+
+        if (call.Precision is { } precision && call.Iterations is { } iterations)
+        {
+            readAs.Add(FormattableString.Invariant(
+                $"{SimulationInput.ReadAsPrefix}precision {precision.ToString("0.#####", CultureInfo.InvariantCulture)} replaced iterations {iterations:N0}."));
         }
 
         // The encounter's own entries first, then the call's (appended, §6.11); a side left with nobody is refused with the
@@ -395,6 +471,16 @@ public sealed class SimulateTools
         if (assumptions.Count > 0)
         {
             report = report with { Assumptions = [.. assumptions, .. report.Assumptions] };
+        }
+
+        if (readAs.Count > 0)
+        {
+            report = report with { InputNotes = [.. readAs, .. report.InputNotes] };
+        }
+
+        if (simulation is not null)
+        {
+            report = TrackerSimulation.LeadCaveats(report, simulation.Caveats);
         }
 
         var resolutionNotes = campaign.WithNote(notes.Distinct(StringComparer.Ordinal).ToList());
@@ -573,7 +659,8 @@ public sealed class SimulateTools
             CharacterSheetRead read;
             try
             {
-                read = CampaignArgumentDefaults.Mapped(_campaigns, () => reader.Get(chosen.Row, character.Trim(), Perspective.Author).Characters.Single(),
+                read = CampaignArgumentDefaults.Mapped(_campaigns,
+                    () => reader.Get(chosen.Row, character.Trim(), Perspective.Author, ArchetypeInstead).Characters.Single(),
                     "the character's sheet was not read");
             }
             catch (DndInputException ex)
@@ -584,7 +671,8 @@ public sealed class SimulateTools
 
             if (read.Author?.Sheet is not { } sheet)
             {
-                problems.Add($"{where}: {read.Name} has no sheet to simulate yet; make one with {SheetMarkdown.UpdateCall(chosen.Row.Slug, read.Ref)}, or leave {read.Name} out.");
+                problems.Add($"{where}: {read.Name} has no sheet to simulate yet; make one with {SheetMarkdown.UpdateCall(chosen.Row.Slug, read.Ref)}, " +
+                    $"give an archetype entry in its place, e.g. {{\"archetype\": \"fighter\", \"level\": 5}}, or leave {read.Name} out.");
                 continue;
             }
 
@@ -592,6 +680,16 @@ public sealed class SimulateTools
             try
             {
                 var simulated = SheetSimulation.Entry(sheet, name, fallbackEdition, entry);
+
+                // The Domain sees the sheet's maximum as the entry's hp and would call it "its hp", a field this call never
+                // gave (review pins.8), so the host names the sheet.
+                if (entry is { Hp: null, CurrentHp: { } current } && simulated.Entry.Hp is { } max && current > max)
+                {
+                    problems.Add($"{where}: current_hp is {Number(current)}, above its hit point maximum, {Number(max)} ({read.Name}'s sheet's max_hp); " +
+                                 $"give current_hp {Number(max)} or less, or set hp to give it a higher maximum.");
+                    continue;
+                }
+
                 assumptions.AddRange(simulated.Assumptions);
                 expanded[item] = simulated.Entry with { Character = null };
             }
@@ -712,30 +810,309 @@ public sealed class SimulateTools
         text is not null && DslValues.Editions.Set.TryMatch(text, out var canonical) ? canonical : null;
 
     /// <summary>
+    /// The call's or an entry's edition as the Domain will read it: in extra quotes (<c>""2014""</c>) it is unwrapped there
+    /// with a <c>Read as:</c> line, so the host unwraps it too before it settles the fight's rules and looks monsters up. Read
+    /// raw, a quoted 2014 gave 2014 rules with 2024 stat blocks and no sign of it. A build's edition is not unwrapped by
+    /// the Domain (it refuses it), so it keeps <see cref="Edition"/>.
+    /// </summary>
+    private static string? CallEdition(string? text) => Edition(text) ?? Edition(SimulationInput.Unquote(text));
+
+    /// <summary>
     /// The first party entry's rules: its build's edition, else its own edition; null when it names neither (the caller then
     /// falls back to the campaign's ruleset, else 2024).
     /// </summary>
     private static string? PartyEdition(CombatantSpec[] party) =>
-        party.FirstOrDefault() is { } first ? Edition(first.Build?.Edition) ?? Edition(first.Edition) : null;
+        party.FirstOrDefault() is { } first ? Edition(first.Build?.Edition) ?? CallEdition(first.Edition) : null;
 
     /// <summary>
     /// balance_simulate's words around the shared monster lookup: items as the Domain counts them ("enemies item 1
-    /// (Orge)"), the stat block serves "this 2024 fight", and a creature the SRD lacks is a build with hp and ac.
+    /// (Orge)"), the stat block serves "this 2024 fight", and a creature the SRD lacks is a build with hp and ac: a complete
+    /// one that runs as given (contract Stage 1, 1.8), sized from the entry's own level (as a CR), hp and ac
+    /// (<see cref="SimulationInput.NotFoundBuild"/>). The old template's <c>"attacks": [...]</c> could not run, and models
+    /// that had to write the attacks themselves bracketed the fight or gave up on it.
     /// </summary>
-    private static MonsterLookupWording Wording(string where) => new(
+    private static MonsterLookupWording Wording(string where, CombatantSpec entry, string edition) => new(
         where,
         "fight",
-        edition => $"in this {edition} fight",
+        rules => $"in this {rules} fight",
         "Give a monster's ref (e.g. \"2024/monster/ogre\") or its name; a creature the SRD lacks is a build with hp and ac.",
         "For a creature not in the SRD, give it as a build with hp and ac instead of monster.",
-        name => "For a creature the SRD does not have (it has only some of the Monster Manual), give it as a build with hp and " +
-                $"ac instead of monster: {{\"name\": \"{name}\", \"build\": {{\"name\": \"{name}\", \"level\": 5, \"attacks\": [...]}}, " +
-                "\"hp\": 60, \"ac\": 14}.");
+        (_, close) =>
+        {
+            // A count written into the name ("4 wolves" whose plain name is no SRD monster either) stays out of the creature's
+            // name: the template carries it as count, and the model is told how to give it for an SRD monster, so it never
+            // simulates one invented "4 wolves". The example is built on the first close SRD name's ref, never on the text
+            // that just failed: {"monster": "liches", "count": 2} was refused in turn (review F-S1).
+            var name = entry.Monster ?? "Creature";
+            var inName = entry.Count is null ? SimulationInput.CountInName(name) : null;
+            var counted = inName is not { } c ? string.Empty
+                : close.Count > 0
+                    ? $"The name carries a count: for {Number(c.Count)} of an SRD monster, give its ref alone with count, e.g. " +
+                      $"{{\"monster\": \"{close[0]}\", \"count\": {Number(c.Count)}}}. "
+                    : $"The name carries a count: for {Number(c.Count)} of an SRD monster, give its name or ref alone with \"count\": {Number(c.Count)}. ";
+
+            // A close SRD name is most likely the creature meant: a CR 5 template beside it ran an invented "liches" for the
+            // CR 21 Lich (review F-S1), so it is offered only when the SRD has nothing close.
+            if (close.Count > 0)
+            {
+                return counted + "If none of the close names is the creature (the SRD has only some of the Monster Manual), give it as a build with hp and ac instead of monster.";
+            }
+
+            var (json, cr) = SimulationInput.NotFoundBuild(inName?.Name ?? name, edition, entry.Level, entry.Hp, entry.Ac, inName?.Count ?? 1);
+            var own = (entry.Hp, entry.Ac) switch
+            {
+                (null, null) => string.Empty,
+                (_, null) => " with this entry's own hp",
+                (null, _) => " with this entry's own ac",
+                _ => " with this entry's own hp and ac",
+            };
+            return counted + "For a creature the SRD does not have (it has only some of the Monster Manual), give it as a build with hp and ac instead of monster. " +
+                   $"This entry runs as given, sized as a typical CR {Number(cr)} monster{own}" +
+                   $"; change hp, ac, to_hit and damage to the creature's own: {json}";
+        });
+
+    /// <summary>
+    /// A count written into a monster's name, "Ogre x3" or "3 ogres" (B·G1, G2), read as the plain name and that count
+    /// when the full name is no monster and the plain one is, and <c>count</c> is absent or the same: the model plainly
+    /// meant three ogres, and a refusal listing "Ogre" and "Ogre Zombie" never said to use count. A different
+    /// <c>count</c> is refused naming both, since either could be the one meant. A name that resolves neither way is left
+    /// for the lookup's own refusal, which quotes what the model sent. A plural with no number in it ("ogres", "liches",
+    /// "Pegasi") is read as its singular the same way, keeping a <c>count</c> field, else as one, which its line says
+    /// (review P5.1).
+    /// </summary>
+    private async Task<CombatantSpec[]> CountsInNamesAsync(
+        CombatantSpec[] entries, string list, Func<CombatantSpec, string> lookupEdition, Dictionary<(string List, int Item), (string Typed, int Count, bool OneAssumed)> counted,
+        List<string> problems, ProgressPump? progress, CancellationToken cancellationToken)
+    {
+        var result = entries;
+        for (var item = 0; item < entries.Length; item++)
+        {
+            if (entries[item] is not { Monster: { } monster, Build: null, Archetype: null, Character: null } entry)
+            {
+                continue;
+            }
+
+            var inName = SimulationInput.CountInName(monster);
+            var edition = lookupEdition(entry);
+            var where = Where(list, item, entry);
+            string name;
+            int count;
+            StatBlock? block = null;
+            if (inName is null)
+            {
+                // A plural with no number in it ({"monster": "ogres"}) is read as its singular with a line, keeping a count
+                // field, else as one: the lookup read "ogres" as one Ogre with no word, and a model that sent it believed it
+                // had simulated several (review P5.1); "liches" with a count was refused while "2 liches" resolved (review
+                // n3). A name that is an SRD monster's as written ("Swarm of Bats") is left alone, and so is a ref.
+                if (monster.Contains('/', StringComparison.Ordinal) ||
+                    await _statBlocks.SingularAsync(monster.Trim(), progress, cancellationToken) is not { } singular ||
+                    (block = await ResolvedAsync(singular, edition, where, progress, cancellationToken)) is null)
+                {
+                    continue;
+                }
+
+                (name, count) = (singular, entry.Count ?? 1);
+            }
+            else
+            {
+                (name, count) = inName.Value;
+                if (await ResolvedAsync(monster.Trim(), edition, where, progress, cancellationToken) is not null)
+                {
+                    continue;
+                }
+
+                // The plain name, else its singular when the plural is not just an added s ("4 wolves", "2 harpies"): the
+                // lookup reads "ogres" itself but not these.
+                foreach (var form in SimulationInput.NameForms(name))
+                {
+                    if ((block = await ResolvedAsync(form, edition, where, progress, cancellationToken)) is not null)
+                    {
+                        name = form;
+                        break;
+                    }
+                }
+
+                if (block is null)
+                {
+                    continue;
+                }
+            }
+
+            // "3 ogres" is read as the stat block's own name, "Ogre"; a name another edition uses is kept, for its own line.
+            name = SameName(name, block.Name) ? block.Name : name;
+
+            if (inName is not null && entry.Count is { } given && given != count)
+            {
+                problems.Add(
+                    $"{where}: monster \"{Echo(monster.Trim())}\" carries a count of {count.ToString(CultureInfo.InvariantCulture)}, but count is " +
+                    $"{given.ToString(CultureInfo.InvariantCulture)}; give the name alone and the count you mean, e.g. " +
+                    $"{{\"monster\": \"{EncounterResolver.Json(name)[1..^1]}\", \"count\": {count.ToString(CultureInfo.InvariantCulture)}}}.");
+                continue;
+            }
+
+            // The simulator's range is 1 to 20; its own refusal ("count is 30") would name a field the model never sent. A
+            // plural's count is the count field, which that refusal names rightly.
+            if (inName is not null && count > SimulationLimits.MaxCount)
+            {
+                problems.Add(
+                    $"{where}: monster \"{Echo(monster.Trim())}\" carries a count of {count.ToString(CultureInfo.InvariantCulture)} in its name; count is " +
+                    $"1 to {SimulationLimits.MaxCount.ToString(CultureInfo.InvariantCulture)}, so split it into entries of {SimulationLimits.MaxCount.ToString(CultureInfo.InvariantCulture)} or fewer, e.g. " +
+                    $"{{\"monster\": \"{EncounterResolver.Json(name)[1..^1]}\", \"count\": {SimulationLimits.MaxCount.ToString(CultureInfo.InvariantCulture)}}}.");
+                continue;
+            }
+
+            result = result == entries ? entries.ToArray() : result;
+            result[item] = entry with { Monster = name, Count = count };
+            counted[(list, item)] = (monster.Trim(), count, inName is null && entry.Count is null);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Each monster name in one pair of extra quotes (<c>"\"vampire-vampire\""</c>) read without them, with a <c>Read as:</c>
+    /// line, as the Domain unwraps a quoted enum value (contract Stage 1, 1.5): no SRD name holds a quote, and the refusal
+    /// offered a homebrew template named with the quotes (review merge.10).
+    /// </summary>
+    private static CombatantSpec[] Unquoted(CombatantSpec[] entries, string list, List<string> readAs)
+    {
+        var result = entries;
+        for (var item = 0; item < entries.Length; item++)
+        {
+            if (entries[item] is { Monster: { } monster, Build: null, Archetype: null, Character: null } entry && SimulationInput.Unquote(monster) is { } inner)
+            {
+                result = result == entries ? entries.ToArray() : result;
+                result[item] = entry with { Monster = inner };
+                readAs.Add($"{SimulationInput.ReadAsPrefix}{Where(list, item, entry, withName: false)} monster {SimulationInput.Quoted(Echo(monster.Trim()))} had extra quotes; read it as {Echo(inner)}.");
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// A line for each archetype entry the call gave an hp below the archetype's own maximum and no current_hp: hp stays the
+    /// maximum (contract 1.7), but the 0.7.0 habit of lowering hp to mean "wounded" (P12) ran silently under a start line
+    /// that says everyone starts at full HP, so the line says how the hp was read and what to send for a wounded member
+    /// (orchestrator decision on review F-S5). Only the call's own archetype entries: a character's sheet sets its own
+    /// maximum, which is no misuse.
+    /// </summary>
+    private static IEnumerable<string> LoweredHp(CombatantSpec[] entries, string list, Func<CombatantSpec, string> edition)
+    {
+        for (var item = 0; item < entries.Length; item++)
+        {
+            if (entries[item] is not { Archetype: { } archetype, Level: { } level, Hp: { } hp, CurrentHp: null, Character: null } entry)
+            {
+                continue;
+            }
+
+            int? own;
+            try
+            {
+                own = PartyArchetypes.Expand(archetype, level, edition(entry)).Hp;
+            }
+            catch (DndInputException)
+            {
+                own = null; // The Domain refuses the archetype or level, naming it.
+            }
+
+            if (own is { } most && hp < most)
+            {
+                var wounded = (entry.Count ?? 1) == 1
+                    ? $"send current_hp {Number(hp)} instead of hp"
+                    : $"give each wounded one an entry of its own (count 1) with current_hp {Number(hp)} instead of hp";
+                yield return $"{SimulationInput.ReadAsPrefix}{Where(list, item, entry)} hp {Number(hp)} → its hit point maximum (a level {Number(level)} " +
+                             $"{PartyArchetypes.Canonical(archetype) ?? archetype}'s own is {Number(most)}); if {Number(hp)} is the HP it has left now, {wounded}.";
+            }
+        }
+    }
+
+    // The SRD monster by this ref or name in this edition (or the other, as the lookup itself falls back), or null.
+    private async Task<StatBlock?> ResolvedAsync(string refOrName, string edition, string where, ProgressPump? progress, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await _statBlocks.ResolveAsync(refOrName, edition, progress, cancellationToken, StatBlockService.Wording(where))).Block;
+        }
+        catch (DndInputException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The <c>Read as:</c> line for a monster whose stat block is not plainly the one named (contract Stage 1, 1.5; B·C11,
+    /// M10, G15, G16), or null: a stat block from the other edition than the fight's rules (a ref, an entry's own edition,
+    /// or a creature only that edition has), or a name another edition uses resolved to the fight's edition's creature
+    /// ("Goblin Warrior" in a 2014 fight is the 2014 Goblin). Each was accepted with different stats and no sign of it.
+    /// </summary>
+    private static string? MonsterReadAs(
+        string where, CombatantSpec entry, StatBlockRequest request, StatBlock block, string fightRules, (string Typed, int Count, bool OneAssumed)? counted)
+    {
+        var typed = request.RefOrName.Trim();
+        var isRef = typed.Contains('/', StringComparison.Ordinal);
+
+        // A count read out of the name shares the entry's one line with any other repair (contract §3.1), quoting what was sent.
+        var sent = counted is { } c ? $"monster \"{Echo(c.Typed)}\"" : null;
+        var count = counted is { } n
+            ? $", count {n.Count.ToString(CultureInfo.InvariantCulture)}{(n.OneAssumed ? $" ({SrdMonsterLookup.PluralReadAsOne})" : string.Empty)}"
+            : string.Empty;
+        if (block.Edition != fightRules)
+        {
+            // The entry's edition is the reason only when it is the stat block's: an entry that gives the fight's own edition
+            // for a creature only the other edition has got the other block "as the entry's edition" (review R2.2).
+            var why = isRef ? "as the ref says" : CallEdition(entry.Edition) == block.Edition ? "the entry's edition" : $"the {fightRules} SRD has none";
+            return $"{SimulationInput.ReadAsPrefix}{where} {sent ?? $"monster \"{Echo(typed)}\""} → the {block.Edition} {block.Name} stat block ({why}){count}{(count.Length > 0 ? "," : string.Empty)} in this {fightRules} fight.";
+        }
+
+        if (!isRef && !SameName(typed, block.Name))
+        {
+            return $"{SimulationInput.ReadAsPrefix}{where} {sent ?? $"\"{Echo(typed)}\""} → {block.Edition} {block.Name}{count}, the fight's edition.";
+        }
+
+        return sent is null ? null : $"{SimulationInput.ReadAsPrefix}{where} {sent} → monster \"{Echo(typed)}\"{count}.";
+    }
+
+    // The same creature's name, give or take case, punctuation, a plural or the SRD's form suffix: "Vampire" for "Vampire,
+    // Vampire Form" (which the lookup's own note explains) and the slug "vampire-mist" for "Vampire, Mist Form". Only that
+    // suffix: any longer name starting with the typed one also hid a rename, "Goblin" read as the 2024 Goblin Warrior with
+    // no line (review F-S3).
+    private static bool SameName(string typed, string name)
+    {
+        var (a, b) = (SrdNames.Key(typed), SrdNames.Key(name));
+        if (a == b || a == b + "s" || a == b + "es" || b == a + "s")
+        {
+            return true;
+        }
+
+        var comma = name.IndexOf(", ", StringComparison.Ordinal);
+        return name.EndsWith(" Form", StringComparison.Ordinal) && comma > 0 &&
+               (SrdNames.Key(name[..comma]) == a || SrdNames.Key(name[..^" Form".Length]) == a);
+    }
+
+    private static string Number(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
+
+    // "party item 3, enemies items 1, 2 and 5": items as one list, each side's numbers together.
+    private static string Items(IEnumerable<string> wheres)
+    {
+        var sides = wheres
+            .Select(w => w.Split(" item ", 2))
+            .GroupBy(parts => parts[0], parts => parts[1])
+            .Select(g => g.Count() == 1 ? $"{g.Key} item {g.First()}" : $"{g.Key} items {string.Join(", ", g.SkipLast(1))} and {g.Last()}");
+        return string.Join("; ", sides);
+    }
+
+    // The lookup's note that another edition's stat block is used, which a Read as line replaces.
+    private static bool SaysOtherEdition(string note, StatBlock block) =>
+        note.Contains($"`{block.Ref}`", StringComparison.Ordinal) &&
+        (note.Contains(" stat block, used as given", StringComparison.Ordinal) || note.Contains("has no counterpart", StringComparison.Ordinal));
 
     /// <summary>"enemies item 1 (Orge)": the item as the Domain's messages and the argument guard count it.</summary>
-    private static string Where(string list, int item, CombatantSpec entry)
+    private static string Where(string list, int item, CombatantSpec entry) => Where(list, item, entry, withName: true);
+
+    private static string Where(string list, int item, CombatantSpec entry, bool withName)
     {
-        var name = new[] { entry.Name, entry.Character, entry.Monster, entry.Build?.Name, entry.Archetype }.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+        var name = withName ? new[] { entry.Name, entry.Character, entry.Monster, entry.Build?.Name, entry.Archetype }.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)) : null;
         var position = (item + 1).ToString(CultureInfo.InvariantCulture);
         return name is null ? $"{list} item {position}" : $"{list} item {position} ({Echo(name.Trim())})";
     }

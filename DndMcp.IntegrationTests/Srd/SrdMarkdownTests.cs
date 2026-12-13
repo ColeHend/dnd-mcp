@@ -1,3 +1,4 @@
+using DndMcp.Formatting;
 using DndMcp.Formatting.Srd;
 using DndMcp.Repository.Srd.Index;
 using Xunit;
@@ -264,6 +265,30 @@ public sealed class SrdMarkdownTests
         Assert.True(result.Length <= SrdMarkdown.MaxChars, $"{result.Length} characters.");
         Assert.EndsWith(trailer, result, StringComparison.Ordinal);
         Assert.Contains("[Truncated: ", result, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Cap_WithRoomReservedForTheLines_CutsShortOfTheCeilingAndKeepsItsNote()
+    {
+        // Stage 1 review F-H1: a rules_get whose arguments were repaired gets its "Read as:" lines after the result, and the
+        // filter reserves their room (ResultRoom). Cut to the whole ceiling, the result left them none, so the filter's
+        // backstop cut it again from the end: the note saying how much of which refs went, and the "Also named" trailer,
+        // gave way to a generic note.
+        var text = string.Concat(Enumerable.Repeat("line of rules text\n", SrdMarkdown.MaxChars / 19 + 100));
+        const string Trailer = "Also named \"Shield\": `2024/equipment/shield`.";
+        SrdRef[] refs = [new SrdRef("2024", "rule", "combat")];
+
+        using (ResultRoom.Reserve(600))
+        {
+            var capped = SrdMarkdown.Cap(text, refs, Trailer);
+
+            Assert.True(capped.Length <= SrdMarkdown.MaxChars - 600, $"{capped.Length} characters.");
+            Assert.Contains("more characters of `2024/rule/combat` not shown.", capped, StringComparison.Ordinal);
+            Assert.EndsWith("\n\n" + Trailer, capped, StringComparison.Ordinal);
+        }
+
+        // Outside a repaired call the whole ceiling is the result's.
+        Assert.True(SrdMarkdown.Cap(text, refs, Trailer).Length > SrdMarkdown.MaxChars - 600);
     }
 
     [Fact]

@@ -76,11 +76,21 @@ public static partial class CombatTracker
                 $"and end it with {CombatCalls.Combat("concentration", ("targets", target), ("drop", true))}.");
         }
 
-        // No source given: the turn-holder imposes it, as a combat call means; a sheet's condition routed into the fight
-        // (NoSource) has none, since nobody in the fight imposed it (review F2R09).
-        var (sourceCombatant, sourceNote) = op.Source is { } s
-            ? CombatAddressing.ResolveSource(state.Combatants, s, "source")
-            : op.NoSource ? (null, null) : (state.TurnHolder, null);
+        // No source given (K2): the turn-holder is assumed only where something needs a source (NeedsSource), and the
+        // result says so; and when it adds an effect to itself alone (Rage, Bladesong), which credits nobody else and whose
+        // line names it ("Rage (Björn Mountainfell)"). Anything else has none. A sheet's condition routed into the fight
+        // (NoSource) never takes one, since nobody in the fight imposed it (review F2R09).
+        var (sourceCombatant, sourceNote) = op.Source is { } s ? CombatAddressing.ResolveSource(state.Combatants, s, "source") : (null, null);
+        var assumable = op.Source is null && !op.NoSource ? state.TurnHolder : null;
+        var self = assumable is not null && targets.All(t => t.Id == assumable.Id);
+        // A restraint added with a grapple (Constrict) is the grappler's: it takes the grapple's source, so it lasts until
+        // the escape and ends with the grappler, rather than splitting into a sourced grapple and a sourceless restraint.
+        var grappling = names.Contains(C.Grappled, StringComparer.OrdinalIgnoreCase);
+        if (assumable is not null && targets.FirstOrDefault(t => t.Id == assumable.Id) is { } own)
+        {
+            OwnSource(names, op.Duration is { } given ? CombatDurations.Parse(given).Kind : null, grappling, own);
+        }
+
         if (op.Resource is not null && names.All(n => n == C.Exhaustion))
         {
             throw new DndInputException("resource is spent while adding an effect; exhaustion spends none.");
@@ -88,8 +98,24 @@ public static partial class CombatTracker
 
         // Every condition planned first: a refusal must come before anything changes.
         var planned = names.Where(n => n != C.Exhaustion)
-            .Select(n => PlanCondition(w, n, op, ability, sourceCombatant, sourceNote))
+            .Select(n => PlanCondition(w, n, op, ability, sourceCombatant, sourceNote, assumable, self, grappling))
             .ToList();
+        var assumed = self ? [] : planned.Where(c => sourceCombatant is null && c.Source is not null).ToList();
+        if (assumed.Count > 0)
+        {
+            // Each with why it needs a source (review combat.7): "stunned (it needs a source)" told a model that stunned
+            // needs one, when it was the duration ending on the source's turn that did.
+            var why = assumed.GroupBy(c => SourceReason(c.Name, c.Duration, grappling))
+                .Select(g => $"{string.Join(" and ", g.Select(c => c.Name))} ({SourceReasonText(g.Key, g.Count())})");
+            w.Notes.Add($"Source assumed: {assumable!.Name}, whose turn it is, for {string.Join(" and ", why)}; give source to name another.");
+        }
+
+        // A restraint with no source and no duration lasts the fight (K2): say how to tie it to a grappler instead.
+        if (op.Source is null && !op.NoSource && op.Duration is null
+            && planned.Any(c => c.Source is null && string.Equals(c.Name, C.Restrained, StringComparison.OrdinalIgnoreCase)))
+        {
+            w.Notes.Add("Restrained has no source, so it lasts the fight; give source (the grappler) to end it when the target escapes.");
+        }
         foreach (var target in targets)
         {
             foreach (var condition in planned)
@@ -249,9 +275,19 @@ public static partial class CombatTracker
     /// One condition to add, its duration settled (contract §5.13): the default by name, the given phrase, the source
     /// (a combatant, or a note), the expiry, the save, the escape DC, the concentration that holds it, the effect.
     /// </summary>
-    private static CombatCondition PlanCondition(CombatWork w, string name, ConditionOp op, string? ability, CombatantState? source, string? sourceNote)
+    /// <param name="assumable">The turn-holder when no source was given (null with NoSource, or before initiative): the source of a condition that <see cref="NeedsSource"/>.</param>
+    /// <param name="self">The turn-holder adds it to itself alone: it is the source of whatever it adds.</param>
+    /// <param name="grappling">The same call adds grappled: a restrained added with it takes the grapple's source.</param>
+    private static CombatCondition PlanCondition(
+        CombatWork w, string name, ConditionOp op, string? ability, CombatantState? source, string? sourceNote, CombatantState? assumable, bool self, bool grappling)
     {
-        var parsed = op.Duration is { } text ? CombatDurations.Parse(text) : new ParsedDuration(DefaultDuration(name, source));
+        var phrase = op.Duration is { } text ? CombatDurations.Parse(text) : null;
+        if (source is null && sourceNote is null && (self || NeedsSource(name, phrase?.Kind, grappling)))
+        {
+            source = assumable;
+        }
+
+        var parsed = phrase ?? new ParsedDuration(DefaultDuration(name, source));
         var duration = parsed.Kind;
         if (duration == D.ZeroHp)
         {
@@ -303,14 +339,9 @@ public static partial class CombatTracker
                 expires = new ConditionExpiry(round, E.RoundEnd, null);
                 break;
             case D.Concentration:
-                if (source is null)
+                if (source is null || w.Get(source.Id).Concentration is null)
                 {
-                    throw new DndInputException("concentration needs its source: the combatant concentrating (default the turn-holder).");
-                }
-
-                if (w.Get(source.Id).Concentration is null)
-                {
-                    throw new DndInputException($"{source.Name} is not concentrating: start it with concentration first ({CombatCalls.Combat("concentration", ("targets", new[] { source.Address }), ("spell", CombatCalls.Fill))}).");
+                    throw new DndInputException(NotConcentrating(w, source, assumed: source is not null && op.Source is null));
                 }
 
                 heldBy = source.Id;
@@ -342,6 +373,94 @@ public static partial class CombatTracker
             Applied = applied,
         };
     }
+
+    /// <summary>
+    /// The refusal of a condition tied to its source that the turn-holder, assumed as the source, would impose on itself
+    /// (review F-C5): "grappled (Raichu)" on Raichu ended when Raichu was incapacitated, not when its grappler was. A
+    /// source-dependent condition, or an until-escape duration, needs another creature as its source. Self-applied effects
+    /// (Rage, Bladesong, Shield until the start of its next turn, a homebrew buff) keep the turn-holder.
+    /// </summary>
+    private static void OwnSource(IReadOnlyList<string> names, string? duration, bool grappling, CombatantState own)
+    {
+        var tied = names.FirstOrDefault(n => CombatConditions.SourceDependent.Contains(n, StringComparer.OrdinalIgnoreCase)) ??
+                   (grappling || duration == D.UntilEscape ? names.FirstOrDefault(n => n != C.Exhaustion) : null);
+        if (tied is null)
+        {
+            return;
+        }
+
+        var ask = tied.ToLowerInvariant() switch
+        {
+            C.Grappled => $"its grappler: give source (who grapples {own.Name}?)",
+            C.Frightened => $"the source of its fear: give source (who frightens {own.Name}?)",
+            C.Charmed => $"its charmer: give source (who charmed {own.Name}?)",
+            _ => $"the creature {own.Name} must escape: give source (who holds {own.Name}?)",
+        };
+        throw new DndInputException(
+            $"{tied} needs {ask}. With no source the tracker assumes the creature whose turn it is: {own.Name} itself.");
+    }
+
+    /// <summary>Why an assumed source was needed (review combat.7): the condition itself, or its duration.</summary>
+    private static string SourceReason(string name, string duration, bool grappling) =>
+        CombatConditions.SourceDependent.Contains(name, StringComparer.OrdinalIgnoreCase) || (grappling && string.Equals(name, C.Restrained, StringComparison.OrdinalIgnoreCase))
+            ? "condition"
+            : duration;
+
+    private static string SourceReasonText(string reason, int count) => (reason, count == 1) switch
+    {
+        (D.UntilStartOfSourceTurn or D.UntilEndOfSourceTurn, true) => "its duration ends on the source's turn",
+        (D.UntilStartOfSourceTurn or D.UntilEndOfSourceTurn, false) => "their duration ends on the source's turn",
+        (D.Concentration, true) => "it lasts while the source concentrates",
+        (D.Concentration, false) => "they last while the source concentrates",
+        (D.UntilEscape, true) => "it lasts until the target escapes the source",
+        (D.UntilEscape, false) => "they last until the target escapes the source",
+        (_, true) => "it needs a source",
+        _ => "each needs a source",
+    };
+
+    /// <summary>
+    /// The refusal of a concentration duration whose source is not concentrating (review F-C2): it names who is concentrating
+    /// and says to give that creature as source, and offers the start-concentration call only when nobody is. An assumed
+    /// turn-holder's start call put concentration on the wrong creature (Raichu on Misty's Sleep).
+    /// </summary>
+    private static string NotConcentrating(CombatWork w, CombatantState? source, bool assumed)
+    {
+        var holders = w.Before.Combatants.Select(c => w.Get(c.Id))
+            .Where(c => c.Concentration is not null && !c.Removed && !c.Dead && c.Id != source?.Id)
+            .ToList();
+        var now = holders.Count == 0 ? null
+            : $"Concentrating now: {string.Join(", ", holders.Select(h => $"{h.Name} ({h.Concentration!.Spell})"))}: give source \"{holders[0].Address}\"" +
+              (holders.Count > 1 ? " or another of them." : ".");
+        string Start(CombatantState c) => CombatCalls.Combat("concentration", ("targets", new[] { c.Address }), ("spell", CombatCalls.Fill));
+        if (source is null)
+        {
+            return "concentration needs its source: the combatant concentrating (default the turn-holder)." + (now is null ? string.Empty : " " + now);
+        }
+
+        if (assumed)
+        {
+            return $"concentration needs the concentrating creature as source; {source.Name} (whose turn it is) was assumed and is not concentrating" +
+                   (now is null
+                       ? $", and nobody is. Start the caster's concentration first (if it is {source.Name}: {Start(source)}), then give source."
+                       : ". " + now);
+        }
+
+        return $"{source.Name} is not concentrating: start it with concentration first ({Start(source)})." + (now is null ? string.Empty : " " + now);
+    }
+
+    /// <summary>
+    /// Whether a condition with no source given takes the turn-holder as its source (K2): its duration ends on the source's
+    /// turn, with its concentration or when the target escapes it, or the condition's effect depends on its source (charmed,
+    /// frightened, grappled: <see cref="CombatConditions.SourceDependent"/>), or it is a restrained added with a grapple.
+    /// Anything else has no source: a source ends a source-turn duration, ends what its concentration holds, ends a grapple
+    /// when it is incapacitated or leaves, and is named on the board and on the sheet, so a source assumed for an effect
+    /// that needs none (a homebrew type added on another creature's turn) credited it to the wrong creature and could end
+    /// it at the wrong creature's turn.
+    /// </summary>
+    private static bool NeedsSource(string name, string? duration, bool grappling) =>
+        duration is D.UntilStartOfSourceTurn or D.UntilEndOfSourceTurn or D.Concentration or D.UntilEscape ||
+        CombatConditions.SourceDependent.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+        (grappling && string.Equals(name, C.Restrained, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The default durations of <c>combat</c> (contract §5.13): grappled, and restrained with a source → until_escape;

@@ -267,13 +267,16 @@ internal static class SrdMarkdown
     internal static string Cap(string markdown, IReadOnlyList<SrdRef> refs, string? trailer = null)
     {
         var tail = string.IsNullOrWhiteSpace(trailer) ? string.Empty : "\n\n" + trailer.Trim();
-        if (markdown.Length + tail.Length <= MaxChars)
+
+        // Less the room the call's Read as lines take after the result (ResultRoom), so they fit under the ceiling too.
+        var max = MaxChars - ResultRoom.Reserved;
+        if (markdown.Length + tail.Length <= max)
         {
             return markdown + tail;
         }
 
         const int NoteRoom = 400;
-        var room = Math.Max(MaxChars - NoteRoom - tail.Length, NoteRoom);
+        var room = Math.Max(max - NoteRoom - tail.Length, NoteRoom);
         var cut = markdown.LastIndexOf('\n', Math.Min(room, markdown.Length - 1));
         if (cut <= 0)
         {

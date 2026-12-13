@@ -10,8 +10,9 @@ namespace DndMcp.Tools;
 /// to a stat block first) or the tracker's <c>SetEntry</c>.
 ///
 /// <para>
-/// <b><c>hp</c> is untyped</b> (an <c>object</c>, which binds as a <c>JsonElement</c>) so that "avg", "roll", "unknown" and
-/// a number all bind, as <see cref="EncounterMonsterInput.Cr"/> does: a typed string would refuse 45, a typed number "avg".
+/// <b><c>hp</c> and <c>cr</c> are untyped</b> (an <c>object</c>, which binds as a <c>JsonElement</c>) so that "avg", "roll",
+/// "unknown" and a number all bind, and "1/2" and 0.5, as <see cref="EncounterMonsterInput.Cr"/> does: a typed string would
+/// refuse 45, a typed number "avg".
 /// The tool reads it with the tracker's own parser. Which combination of fields an action takes (no <c>srd</c> or
 /// <c>count</c> in <c>set</c>, no <c>max_hp_reduction</c> in <c>add</c>) is the tool's check, with a message naming the
 /// item; the schema cannot say it.
@@ -57,6 +58,21 @@ public sealed record CombatantInput
 
     [Description("set only: the hit point maximum reduction.")]
     public int? MaxHpReduction { get; init; }
+
+    [Description("Custom only (no srd or sheet): damage types resisted, or all.")]
+    public string[]? Resist { get; init; }
+
+    [Description("Custom only: damage types it is immune to.")]
+    public string[]? Immune { get; init; }
+
+    [Description("Custom only: damage types it is vulnerable to.")]
+    public string[]? Vulnerable { get; init; }
+
+    [Description("Custom only: Challenge Rating, e.g. 2 or 1/2 (its XP at end).")]
+    public object? Cr { get; init; }
+
+    [Description("Custom only: limited uses by name and count, e.g. {\"Second Wind\": 1}; spent with use.")]
+    public Dictionary<string, int>? Uses { get; init; }
 }
 
 /// <summary>One <c>parts</c> entry of <c>combat damage</c>: an amount or dice, and its damage type.</summary>

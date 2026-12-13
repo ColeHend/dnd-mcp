@@ -1,6 +1,7 @@
 using System.Globalization;
 using DndMcp.Domain.Core;
 using DndMcp.Domain.Features;
+using DndMcp.Domain.Simulation.Archetypes;
 using V = DndMcp.Domain.Features.DslValues;
 
 namespace DndMcp.Domain.Simulation;
@@ -8,7 +9,10 @@ namespace DndMcp.Domain.Simulation;
 /// <summary>One entry as compiled: its label, side, where it came from, and its creatures' ids.</summary>
 /// <param name="Where">The entry as messages name it ("party item 2 (Fighter)"), for a problem found after compiling (the comparison's variant).</param>
 /// <param name="Placeholder">A resumed fight's dead creature kept only for its place in the order (<see cref="CombatantStart.Placeholder"/>): left out of the report.</param>
-internal sealed record PreparedEntry(string Label, int Side, string Source, int[] Ids, bool DeathSaves, string Where, bool Placeholder = false);
+/// <param name="Archetype">The archetype's catalogue name for an archetype entry (for the report's caveats), else null.</param>
+/// <param name="Level">The entry's level as simulated (a build's or archetype's), else 0.</param>
+internal sealed record PreparedEntry(string Label, int Side, string Source, int[] Ids, bool DeathSaves, string Where, bool Placeholder = false,
+                                     string? Archetype = null, int Level = 0);
 
 /// <summary>A validated, compiled run: what every fight shares, and what the report echoes.</summary>
 internal sealed record PreparedRun(
@@ -25,7 +29,9 @@ internal sealed record PreparedRun(
     int CompareMember,
     string? CompareMemberName,
     string? CompareFeature,
-    bool Resumed = false)
+    bool Resumed = false,
+    IReadOnlyList<string>? InputNotes = null,
+    string? Start = null)
 {
     public int Combatants => Setup.Templates.Length;
 }
@@ -41,12 +47,15 @@ internal static class SimulationPreparation
     public static PreparedRun Prepare(SimulationSpec spec)
     {
         ArgumentNullException.ThrowIfNull(spec);
+        var inputNotes = new List<string>();
+        spec = Unwrapped(spec, inputNotes);
         var problems = new List<string>();
         var party = spec.Party ?? [];
         var enemies = spec.Enemies ?? [];
         if (party.Count == 0)
         {
-            problems.Add("party is empty; give at least one combatant, e.g. [{\"build\": {…}, \"hp\": 44, \"ac\": 18}].");
+            // The smallest entry, as the description teaches it (review ux.11), not a build with an elided body.
+            problems.Add("party is empty; give at least one combatant, e.g. [{\"archetype\": \"fighter\", \"level\": 5}].");
         }
 
         if (enemies.Count == 0)
@@ -60,9 +69,17 @@ internal static class SimulationPreparation
             .ToList();
         var expanded = new List<CombatantSpec>();
         var fightEdition = Match(V.Editions.Set, spec.Edition);
-        foreach (var (side, item, combatant) in entries)
+        for (var e = 0; e < entries.Count; e++)
         {
-            expanded.Add(CheckEntry(Where(side, item, combatant?.Spec), combatant, fightEdition, problems));
+            var (side, item, combatant) = entries[e];
+            var where = Where(side, item, combatant?.Spec);
+            expanded.Add(CheckEntry(where, combatant, fightEdition, problems));
+
+            // The entry's own current_hp, temp_hp and uses_left become its start (contract Stage 1, 1.7, 1.13).
+            if (combatant is not null && EntryStart.Gives(combatant.Spec))
+            {
+                entries[e] = (side, item, EntryStart.Check(where, combatant, expanded[e], problems));
+            }
         }
 
         StartPreparation.Check(spec, entries, expanded, problems);
@@ -97,6 +114,7 @@ internal static class SimulationPreparation
             if (entry.Build is { } build)
             {
                 resolved[e] = BuildResolver.Resolve(build, entry.Level ?? build.Level ?? 1, spec.Rulings, where + " build", BuildUse.Simulation);
+                inputNotes.AddRange(resolved[e]!.InputNotes);
             }
 
             // An archetype's expansion always has a name (the catalogue's, "Wizard"), so it never falls through to its spelling.
@@ -124,12 +142,14 @@ internal static class SimulationPreparation
                         ? $"archetype {PartyArchetypes.Canonical(archetype) ?? archetype} (level {Number(resolved[e]!.Level)}, {resolved[e]!.Edition})"
                         : $"build \"{resolved[e]!.Name}\" (level {Number(resolved[e]!.Level)}, {resolved[e]!.Edition})";
             prepared.Add(new PreparedEntry(baseLabel, side, source, ids, deathSaves || (combatant.Monster is not null && entry.DeathSaves == true), where,
-                StartPreparation.IsPlaceholder(combatant)));
+                StartPreparation.IsPlaceholder(combatant),
+                combatant.Spec.Archetype is { } named && resolved[e] is not null ? PartyArchetypes.Canonical(named) : null,
+                resolved[e]?.Level ?? 0));
         }
 
         var resume = spec.Resume is { } given ? StartPreparation.Order(given, prepared.Select(p => p.Ids).ToList()) : ((int[] Order, int StartAt)?)null;
         var resumedCreature = resume is { } at ? at.Order[at.StartAt] : -1;
-        var unmatched = CompileStarts(entries, prepared, templates, resumedCreature);
+        var (unmatched, starts, entryStarts) = CompileStarts(entries, expanded, prepared, templates, resumedCreature, inputNotes);
         var first = Enumerable.Range(0, entries.Count).First(e => entries[e].Side != 0 || !prepared[e].Placeholder);
         var edition = Match(V.Editions.Set, spec.Edition) ?? EditionOf(entries[first].Combatant, resolved[first]);
         var setup = new FightSetup
@@ -160,14 +180,18 @@ internal static class SimulationPreparation
         {
             var e = member - 1;
             var entry = expanded[e];
-            var merged = FeatureMerge.Merge(entry.Build!, compare.Feature!);
-            var variantBuild = BuildResolver.Resolve(merged, entry.Level ?? merged.Level ?? 1, spec.Rulings, prepared[e].Where + " variant", BuildUse.Simulation);
+            // Items named in the list the model wrote them in, and Read as lines for the feature's own items only, placed as
+            // the call placed them ("compare feature modifiers item 1"): the base build's were printed with it (review F-S2).
+            var (merged, origins) = FeatureMerge.MergeWithOrigins(entry.Build!, compare.Feature!);
+            var variantBuild = BuildResolver.Resolve(
+                merged, [entry.Level ?? merged.Level ?? 1], spec.Rulings, prepared[e].Where + " variant", BuildUse.Simulation, ItemNames.Merged(origins), "compare feature")[0];
+            inputNotes.AddRange(variantBuild.InputNotes);
             var variantTemplates = templates.ToArray();
             foreach (var id in prepared[e].Ids)
             {
                 variantTemplates[id] = CombatantCompiler.FromBuild(variantBuild, entry, id, 0, templates[id].Label, prepared[e].DeathSaves);
                 variantTemplates[id].Threat = templates[id].Threat;
-                if (entries[e].Combatant.Start is { } start)
+                if (starts[e] is { } start)
                 {
                     // The same live state, matched against the variant's own resources and setups (its names may differ).
                     variantTemplates[id].Start = StartPreparation.Compile(start, variantTemplates[id], setup.Entries, resumedCreature, prepared[e].Where, [], []);
@@ -202,7 +226,7 @@ internal static class SimulationPreparation
             new("enemies", enemyTargeting, SimulationValues.Targeting.Meaning(enemyTargeting)),
             new("legendary_resistance", legendary, SimulationValues.LegendaryResistance.Meaning(legendary)),
             new("healing", healing, SimulationValues.Healing.Meaning(healing)),
-            new("finish_downed", setup.FinishDowned ? "true" : "false", setup.FinishDowned ? "enemies keep attacking party members at 0 HP" : "creatures at 0 HP are not attacked (an area with room to spare still catches them)"),
+            new("finish_downed", setup.FinishDowned ? "true" : "false", setup.FinishDowned ? "enemies keep attacking party members at 0 HP" : "creatures at 0 HP are not attacked (an area with room can still catch them)"),
             new("pcs_win_ties", setup.PcsWinTies ? "true" : "false", setup.PcsWinTies ? "initiative ties go to the party" : "initiative ties: higher modifier, then a roll-off"),
         };
 
@@ -227,21 +251,130 @@ internal static class SimulationPreparation
             member,
             memberName,
             featureName,
-            setup.Seeded);
+            setup.Seeded,
+            inputNotes.Distinct(StringComparer.Ordinal).ToList(),
+            StartLine(setup, entryStarts));
+    }
+
+    /// <summary>
+    /// Who starts how, for the report's header (contract Stage 1, 1.4): the fresh-fight line when nothing changes the start;
+    /// else the entries' own starts (<see cref="EntryStart.Assumptions"/>, which says that everyone else starts fresh), and
+    /// a live state's, said in a line of its own. Who starts wounded or spent is the answer's premise, so it is in the
+    /// header, not in the assumptions near the end.
+    /// </summary>
+    private static string? StartLine(FightSetup setup, IReadOnlyList<(string Label, int MaxHp, CombatantStart Start, IReadOnlyList<string> Read)> entryStarts)
+    {
+        var lines = EntryStart.Assumptions(entryStarts).ToList();
+        if (setup.FixedOrder is not null)
+        {
+            lines.Add("Resumed from a live fight: each combatant starts with the live state's HP, conditions and uses left (HP at start in the table).");
+        }
+        else if (setup.Templates.Any(t => t.Start is { FromEntry: false, Placeholder: false }))
+        {
+            lines.Add(entryStarts.Count == 0
+                ? "Some combatants start from a live state (HP at start in the table); everyone else starts at full HP with every resource."
+                : "Some combatants start from a live state (HP at start in the table).");
+        }
+
+        return lines.Count == 0 ? null : string.Join(" ", lines);
+    }
+
+    /// <summary>
+    /// <paramref name="spec"/> with every value that matches only once one pair of extra quotes is taken off
+    /// (<c>"surprise": "\"party\""</c>, sonnet P05) read as that value, each with its <c>Read as:</c> line in
+    /// <paramref name="notes"/> (contract Stage 1, 1.5): the top-level choices, the policies, and each entry's archetype,
+    /// position and edition. Anything else is left exactly as given, so a value that is not one is still refused, quoting
+    /// what the model sent; a spec with nothing to unwrap is returned as is.
+    /// </summary>
+    private static SimulationSpec Unwrapped(SimulationSpec spec, List<string> notes)
+    {
+        var before = notes.Count;
+        var edition = SimulationInput.Unwrapped(V.Editions.Set, "edition", spec.Edition, notes);
+        var surprise = SimulationInput.Unwrapped(SimulationValues.Surprise.Set, "surprise", spec.Surprise, notes);
+        var enemyHp = SimulationInput.Unwrapped(SimulationValues.EnemyHp.Set, "enemy_hp", spec.EnemyHp, notes);
+        var policies = spec.Policies is not { } given
+            ? null
+            : new PolicySpec
+            {
+                Party = SimulationInput.Unwrapped(SimulationValues.Targeting.PartySet, "policies party", given.Party, notes),
+                Enemies = SimulationInput.Unwrapped(SimulationValues.Targeting.EnemiesSet, "policies enemies", given.Enemies, notes),
+                LegendaryResistance = SimulationInput.Unwrapped(SimulationValues.LegendaryResistance.Set, "policies legendary_resistance", given.LegendaryResistance, notes),
+                Healing = SimulationInput.Unwrapped(SimulationValues.Healing.Set, "policies healing", given.Healing, notes),
+                FinishDowned = given.FinishDowned,
+                PcsWinTies = given.PcsWinTies,
+            };
+        var party = UnwrappedEntries(spec.Party, 0, notes);
+        var enemies = UnwrappedEntries(spec.Enemies, 1, notes);
+        if (notes.Count == before)
+        {
+            return spec;
+        }
+
+        return new SimulationSpec
+        {
+            Party = party,
+            Enemies = enemies,
+            Iterations = spec.Iterations,
+            RoundCap = spec.RoundCap,
+            Edition = edition,
+            Surprise = surprise,
+            EnemyHp = enemyHp,
+            Precision = spec.Precision,
+            Replay = spec.Replay,
+            Policies = policies,
+            Compare = spec.Compare,
+            Rulings = spec.Rulings,
+            Resume = spec.Resume,
+            Lair = spec.Lair,
+        };
+    }
+
+    private static IReadOnlyList<SimulationCombatant> UnwrappedEntries(IReadOnlyList<SimulationCombatant>? entries, int side, List<string> notes)
+    {
+        if (entries is null)
+        {
+            return [];
+        }
+
+        var result = new List<SimulationCombatant>(entries.Count);
+        for (var item = 0; item < entries.Count; item++)
+        {
+            if (entries[item] is not { Spec: { } spec } combatant)
+            {
+                result.Add(entries[item]);
+                continue;
+            }
+
+            var where = Where(side, item, spec);
+            var before = notes.Count;
+            var unwrapped = spec with
+            {
+                Archetype = SimulationInput.Unwrapped(ArchetypeCatalog.Values, $"{where} archetype", spec.Archetype, notes),
+                Position = SimulationInput.Unwrapped(SimulationValues.Positions.Set, $"{where} position", spec.Position, notes),
+                Edition = SimulationInput.Unwrapped(V.Editions.Set, $"{where} edition", spec.Edition, notes),
+            };
+            result.Add(notes.Count == before ? combatant : combatant with { Spec = unwrapped });
+        }
+
+        return result;
     }
 
     /// <summary>
     /// Compiles every seeded entry's start against its creature (after all are compiled: conditions name other creatures),
     /// throwing the problems only the compiled creature reveals; returns, per entry label, the names its start gave that
-    /// matched nothing (left at their fresh value, said in the assumptions).
+    /// matched nothing (left at their fresh value, said in the assumptions), each entry's start as compiled (an entry's own
+    /// resolved by <see cref="EntryStart.Resolve"/>: its uses_left names checked, its slot keys read as its spells' uses),
+    /// and the entries that start as their own fields say, for the assumptions.
     /// </summary>
     /// <param name="resumedCreature">The creature whose turn a resume starts at (−1: no resume).</param>
-    private static List<(string Label, List<string> Names)> CompileStarts(IReadOnlyList<(int Side, int Item, SimulationCombatant Combatant)> entries,
-                                                                         IReadOnlyList<PreparedEntry> prepared, List<CombatantTemplate> templates,
-                                                                         int resumedCreature)
+    private static (List<(string Label, List<string> Names)> Unmatched, CombatantStart?[] Starts, List<(string, int, CombatantStart, IReadOnlyList<string>)> EntryStarts)
+        CompileStarts(IReadOnlyList<(int Side, int Item, SimulationCombatant Combatant)> entries, IReadOnlyList<CombatantSpec> expanded,
+                      IReadOnlyList<PreparedEntry> prepared, List<CombatantTemplate> templates, int resumedCreature, List<string> inputNotes)
     {
         var problems = new List<string>();
         var unmatched = new List<(string, List<string>)>();
+        var starts = new CombatantStart?[entries.Count];
+        var entryStarts = new List<(string, int, CombatantStart, IReadOnlyList<string>)>();
         var ids = prepared.Select(p => p.Ids).ToList();
         for (var e = 0; e < entries.Count; e++)
         {
@@ -250,6 +383,20 @@ internal static class SimulationPreparation
                 continue;
             }
 
+            if (start.FromEntry)
+            {
+                var read = new List<string>();
+                var before = problems.Count;
+                start = EntryStart.Resolve(start, entries[e].Combatant.Spec, expanded[e], templates[prepared[e].Ids[0]], prepared[e].Where, problems, read, inputNotes);
+                if (problems.Count > before)
+                {
+                    continue;
+                }
+
+                entryStarts.Add((prepared[e].Label, templates[prepared[e].Ids[0]].AverageHp, start, read));
+            }
+
+            starts[e] = start;
             var names = new List<string>();
             foreach (var id in prepared[e].Ids)
             {
@@ -263,7 +410,7 @@ internal static class SimulationPreparation
         }
 
         DslProblems.ThrowIfAny(problems, "simulation");
-        return unmatched;
+        return (unmatched, starts, entryStarts);
     }
 
     /// <summary>What a fight picked up from a live state assumes: where it resumes, the placeholders, the names that matched nothing.</summary>
@@ -275,7 +422,7 @@ internal static class SimulationPreparation
                          "that turn's start is played again (a recharge or death save rolled anew), the rounds and the round cap count from the resumed round as round 1, " +
                          "and hit points (HP at start, HP lost) are from the live state.";
         }
-        else if (setup.Seeded)
+        else if (setup.Templates.Any(t => t.Start is { FromEntry: false }))
         {
             yield return "Some combatants start from a live state: their hit points (HP at start, HP lost) are from it.";
         }
@@ -405,7 +552,13 @@ internal static class SimulationPreparation
         {
             if (spec.Level is null)
             {
-                problems.Add($"{where}: archetype needs a level, e.g. \"level\": 5.");
+                // The name first, then the level, in one refusal: "Fighter 5" was told it needs a level, then, with level 5,
+                // that "fighter 5" is not an archetype (review ux.12).
+                problems.Add(PartyArchetypes.Canonical(archetype) is not null
+                    ? $"{where}: archetype needs a level, e.g. \"level\": 5."
+                    : LevelInName(archetype) is { } split
+                        ? $"{where}: archetype \"{DslText.Echo(archetype)}\" is not a party archetype (did you mean \"archetype\": \"{split.Archetype}\", \"level\": {Number(split.Level)}?)."
+                        : $"{where}: {ArchetypeCatalog.Refusal(archetype)} It also needs a level, e.g. \"level\": 5.");
                 return spec;
             }
 
@@ -436,6 +589,8 @@ internal static class SimulationPreparation
             {
                 problems.Add($"{where}: edition goes inside the build (build.edition); the entry's edition is for archetypes and monsters.");
             }
+
+            SaveEffectsGivenAttacks(where, spec.Build, problems);
         }
         else if (spec.SaveProficiencies is not null && spec.Archetype is null)
         {
@@ -471,6 +626,52 @@ internal static class SimulationPreparation
         }
 
         return expanded;
+    }
+
+    /// <summary>
+    /// A save_effect given <c>attacks</c> (haiku P03 tied its breath weapon to an attack of the same name): refused with a
+    /// complete save_effect built from its own fields, so the retry is a copy. The build validator's own refusal lists the
+    /// fields a save_effect takes, but not that it is an action of its own and needs no attack, and the model kept the
+    /// attack that stood for it.
+    /// </summary>
+    private static void SaveEffectsGivenAttacks(string where, BuildSpec build, List<string> problems)
+    {
+        var modifiers = build.Modifiers ?? [];
+        for (var i = 0; i < modifiers.Count; i++)
+        {
+            if (modifiers[i] is not { } modifier || !V.Kinds.Set.TryMatch(modifier.Kind, out var kind) || kind != V.Kinds.SaveEffect ||
+                (modifier.Attacks is null && modifier.Attack is null))
+            {
+                continue;
+            }
+
+            var item = ItemNames.Positional.One(ItemRef.Of(new ModifierRef(i + 1, V.Kinds.SaveEffect, modifier.Name)));
+            var field = modifier.Attacks is not null ? "attacks" : "attack";
+            problems.Add(
+                $"{where} build: {item}: does not take \"{field}\": a save_effect is an action of its own that forces a saving throw, not part of an " +
+                "attack. Leave it out, and drop any attack that only stands for it (an attack rolls to hit); a save forced by a hit is " +
+                $"condition_on_hit, which takes attacks. A complete save_effect: {CompleteSaveEffect(modifier)}.");
+        }
+    }
+
+    // The save_effect without attacks, every field it was given kept and the ones it needs filled with a typical value.
+    private static string CompleteSaveEffect(ModifierSpec modifier)
+    {
+        var json = System.Text.Json.JsonSerializer.SerializeToNode(modifier, DslJson.Options)!.AsObject();
+        json.Remove("attacks");
+        json.Remove("attack");
+        json["kind"] = V.Kinds.SaveEffect;
+        json.TryAdd("name", "Breath");
+        json.TryAdd("ability", "dex");
+        json.TryAdd("dc", 15);
+        if (!json.ContainsKey("dice") && !json.ContainsKey("amount"))
+        {
+            json["dice"] = "8d6";
+        }
+
+        json.TryAdd("type", "fire");
+        json.TryAdd("on_success", "half");
+        return json.ToJsonString(DslJson.Options).Replace("\":", "\": ", StringComparison.Ordinal).Replace(",\"", ", \"", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -548,6 +749,26 @@ internal static class SimulationPreparation
 
     private static string? OneLine(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
+    // "Fighter 5", "fighter level 5", "5th-level wizard": an archetype and a level written into one name, or null.
+    private static (string Archetype, int Level)? LevelInName(string archetype)
+    {
+        var words = archetype.Split([' ', '-', ',', '_'], StringSplitOptions.RemoveEmptyEntries)
+            .Where(w => !w.Equals("level", StringComparison.OrdinalIgnoreCase) && !w.Equals("lvl", StringComparison.OrdinalIgnoreCase) &&
+                        !w.Equals("lv", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var numbers = words.Select((w, i) => (Index: i, Digits: w.TrimEnd('s', 't', 'n', 'd', 'r', 'h', 'S', 'T', 'N', 'D', 'R', 'H')))
+            .Where(w => w.Digits.Length is 1 or 2 && w.Digits.All(char.IsAsciiDigit))
+            .ToList();
+        if (numbers.Count != 1 || numbers[0].Index is not 0 && numbers[0].Index != words.Count - 1 || words.Count < 2)
+        {
+            return null;
+        }
+
+        var level = int.Parse(numbers[0].Digits, NumberStyles.None, CultureInfo.InvariantCulture);
+        var name = string.Join(' ', words.Where((_, i) => i != numbers[0].Index));
+        return level is >= DslLimits.MinLevel and <= DslLimits.MaxLevel && PartyArchetypes.Canonical(name) is { } canonical ? (canonical, level) : null;
+    }
+
     private static string UniqueLabel(Dictionary<string, int> labels, string label)
     {
         if (!labels.TryGetValue(label, out var seen))
@@ -571,11 +792,12 @@ internal static class SimulationPreparation
 
     private static string? Match(DslValueSet set, string? text) => text is not null && set.TryMatch(text, out var canonical) ? canonical : null;
 
+    // A value that is not one is refused naming the nearest that is ("did you mean party?"), never read as it (D2b).
     private static void Known(DslValueSet set, string field, string? text, List<string> problems)
     {
         if (text is not null && !set.TryMatch(text, out _))
         {
-            problems.Add($"{field} \"{DslText.Echo(text)}\" is not {Problems<object>.Article(set.What)} {set.What}; give {Problems<object>.Or(set)}.");
+            problems.Add(SimulationInput.Refusal(set, field, text));
         }
     }
 
@@ -646,15 +868,15 @@ internal static class SimulationPreparation
         var list = new List<string>
         {
             "No grid, movement, cover, light, terrain or morale; creatures never flee or surrender.",
-            "Engagement: each side has a front line (melee combatants) and a back line; melee attacks reach a standing enemy front-liner (anyone once none stands), flying melee creatures reach the back line, ranged attacks and spells reach anyone.",
-            "No opportunity attacks except a build's reaction extra attacks (at their per-round trigger probability). A monster's only reactions are Parry and Shield, each used when its AC bonus turns a hit (not a critical hit) into a miss: a Parry covers that one attack (a Parry whose text says melee attack covers only a melee attack), Shield (+5 AC) lasts until the start of the caster's next turn.",
+            "Engagement: each side has a front line (melee) and a back line; melee reaches a standing enemy front-liner (anyone once none stands; fliers reach the back line), ranged attacks and spells reach anyone.",
+            "No opportunity attacks but a build's reaction extra attacks (at their per-round chance). A monster's only reactions are Parry (that one attack; only a melee attack if its text says melee attack) and Shield (+5 AC until the start of the caster's next turn), each used when it turns a hit (not a critical hit) into a miss.",
             lair
                 ? "In a lair: legendary action and Legendary Resistance counts are the in-lair ones where the stat block has them; lair actions themselves are never simulated."
                 : "No lair actions: the fight is not in a lair (legendary action and Legendary Resistance counts are the non-lair ones).",
             "Monster spells are cast at their own level (no upcasting); a monster does not start a concentration spell while concentrating.",
             "Frightened and charmed ignore line of sight; frightened gives Disadvantage while its source lives.",
-            "Monsters choose by expected damage (greedy) against the targets their side's policy picks, heal an ally at 25% HP or less, and Dodge when nothing is usable. A condition an action imposes adds its worth times the chance it lands (an attack's hit, and a failed save where there is one): the target's own damage per round for one that takes its turns (paralyzed, stunned, incapacitated), a quarter of that for one that hampers it (restrained, frightened, prone …), a tenth for exhaustion, nothing for deafened.",
-            "Areas catch the DMG's typical number of creatures (\"Targets in Areas of Effect\", ±1d3 not modelled), never an ally: the standing ones first, front line before back line, then, while the count has room, those lying at 0 HP, who take it by the rules for damage at 0 HP (a dying creature fails a death save). The damage is rolled once for all of them.",
+            "Monsters choose by expected damage (greedy) against the targets their side's policy picks, heal an ally at 25% HP or less, and Dodge when nothing is usable. A condition an action imposes adds its worth times its chance to land: the target's damage per round if it takes its turns (paralyzed, stunned, incapacitated), a quarter if it hampers it (restrained, frightened, prone …), a tenth for exhaustion.",
+            "Areas catch the DMG's typical number of creatures (\"Targets in Areas of Effect\", ±1d3 not modelled), never an ally: the standing ones first, front line before back, then those at 0 HP while there is room (a dying creature fails a death save); the damage is rolled once for all.",
             "A creature restrained by something with an escape DC spends its Action trying to escape every turn.",
         };
 
@@ -662,7 +884,7 @@ internal static class SimulationPreparation
         if (builds.Any(b => b.SetupCosts.Count > 0 || b.Riders.Any(r => r.Concentration) || b.ExtraAttacks.Any(e => e.Concentration) ||
                             b.SaveEffects.Any(e => e.Concentration) || b.ConditionsOnHit.Any(c => c.Concentration)))
         {
-            list.Add("Builds: setup costs are paid on the first turn; a concentration modifier lost to damage is set up again when it looks worth its cost, and one with no setup cost stays lost. Concentration is tracked for riders, extra attacks, save effects and conditions on hit (to_hit, bonus_damage and advantage modifiers marked concentration stay on).");
+            list.Add("Builds: setup costs are paid on the first turn; a concentration modifier lost to damage is set up again when worth its cost (without a setup cost it stays lost); to_hit, bonus_damage and advantage modifiers marked concentration stay on.");
         }
 
         if (builds.Any(b => b.Riders.Any(r => r.IsOptional && r.Policy == V.Policies.Optimal) || b.DamageRerolls.Any(r => r.Policy == V.Policies.Optimal) ||
@@ -700,10 +922,10 @@ internal static class SimulationPreparation
         list.Add(setup.Edition == V.Editions.E2024
             ? "The fight follows the 2024 rules: surprise is Disadvantage on initiative, exhaustion is −2 per level on d20 tests, the concentration DC is capped at 30, Grappled gives Disadvantage on attacks against others."
             : "The fight follows the 2014 rules: surprised creatures lose their first turn and have no reactions until it ends, exhaustion level 3 gives Disadvantage on attacks and saves, the concentration DC has no cap.");
-        if (surprise != SimulationValues.Surprise.None)
+        // The meta line names the surprised side; the 2014 rule adds what it costs a legendary creature.
+        if (surprise != SimulationValues.Surprise.None && setup.Edition != V.Editions.E2024)
         {
-            list.Add($"Surprised: {(surprise == SimulationValues.Surprise.Party ? "the party" : "the enemies")}" +
-                     (setup.Edition == V.Editions.E2024 ? "." : " (a surprised creature also takes no legendary actions until its first turn ends)."));
+            list.Add($"Surprised: {(surprise == SimulationValues.Surprise.Party ? "the party" : "the enemies")} (a surprised creature also takes no legendary actions until its first turn ends).");
         }
 
         list.Add(enemyHp == SimulationValues.EnemyHp.Roll
@@ -713,7 +935,7 @@ internal static class SimulationPreparation
         // which the monsters line's "the targets their side's policy picks" does not say.
         if (templates.Any(t => MonsterActions(t).Any(a => a.KillAtOrBelowHp is not null && a.AreaCount == 0 && (a.IsSave || a.IsAutoHit))))
         {
-            list.Add("An outright kill by hit points (Power Word Kill, the 2024 solar's Slaying Bow) is aimed at a standing creature it kills, the side's policy choosing among those, and counts as the hit points it takes when the monster chooses what to do; with no such creature, the policy picks as usual.");
+            list.Add("An outright kill by hit points (Power Word Kill, the 2024 solar's Slaying Bow) is aimed at a standing creature it kills, the side's policy choosing among those, and is valued at the hit points it takes; with none, the policy picks as usual.");
         }
 
         if (templates.Any(t => t.RegenerationAmount > 0 && t.RegeneratesFromZero))
@@ -721,7 +943,8 @@ internal static class SimulationPreparation
             list.Add("A regenerating creature at 0 HP (the troll) gets up at the start of its turn unless acid or fire stopped its regeneration, but the fight ends when a side has nobody above 0 HP, so a troll down with its allies counts as beaten (finish it with fire or acid afterwards).");
         }
 
-        if (templates.Any(t => t.Pc?.Heals.Any(h => h.SelfOnly) == true))
+        // The healing policy "downed" already says so in its meaning.
+        if (setup.Healing != SimulationValues.Healing.Downed && templates.Any(t => t.Pc?.Heals.Any(h => h.SelfOnly) == true))
         {
             list.Add("Self-only heals (Second Wind) are used at half HP or less.");
         }

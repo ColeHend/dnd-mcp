@@ -20,8 +20,23 @@ public sealed class SimulatorValidationTests
     {
         var message = Refusal(SimKit.Spec([], []));
         Assert.StartsWith("Invalid simulation (2 problems):", message);
-        Assert.Contains("party is empty", message);
+        // Review ux.11: the example is the smallest entry the description teaches.
+        Assert.Contains("party is empty; give at least one combatant, e.g. [{\"archetype\": \"fighter\", \"level\": 5}].", message);
         Assert.Contains("enemies is empty", message);
+    }
+
+    [Theory]
+    // Review ux.12 (B·G12): with no level, the archetype's name is checked first, and a level written into it is offered as
+    // the level field, in one refusal: "Fighter 5" cost two ("needs a level", then "is not a party archetype").
+    [InlineData("Fighter 5", "party item 1 (Fighter 5): archetype \"Fighter 5\" is not a party archetype (did you mean \"archetype\": \"fighter\", \"level\": 5?).")]
+    [InlineData("level 3 wizard", "party item 1 (level 3 wizard): archetype \"level 3 wizard\" is not a party archetype (did you mean \"archetype\": \"wizard\", \"level\": 3?).")]
+    [InlineData("Fihgter", "party item 1 (Fihgter): archetype \"Fihgter\" is not a party archetype (did you mean fighter?); archetypes are ")]
+    [InlineData("fighter", "party item 1 (fighter): archetype needs a level, e.g. \"level\": 5.")]
+    public void ArchetypeWithNoLevel_ChecksTheNameFirst(string archetype, string expected)
+    {
+        var message = Refusal(SimKit.Spec([new SimulationCombatant(new CombatantSpec { Archetype = archetype })], [Ogre]));
+        Assert.Contains(expected, message);
+        Assert.Equal(archetype is "Fihgter", message.Contains("It also needs a level, e.g. \"level\": 5.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -44,8 +59,8 @@ public sealed class SimulatorValidationTests
     [Fact]
     public void Archetype_UnknownName_IsRefusedWithTheNames()
     {
-        var message = Refusal(SimKit.Spec([new SimulationCombatant(new CombatantSpec { Archetype = "necromancer", Level = 5 })], [Ogre]));
-        Assert.Contains("party item 1 (necromancer): archetype \"necromancer\" is not a party archetype; archetypes are fighter, barbarian, paladin, ranger, rogue, monk, cleric, druid, wizard, sorcerer, warlock, bard", message);
+        var message = Refusal(SimKit.Spec([new SimulationCombatant(new CombatantSpec { Archetype = "gunslinger", Level = 5 })], [Ogre]));
+        Assert.Contains("party item 1 (gunslinger): archetype \"gunslinger\" is not a party archetype; archetypes are fighter, barbarian, paladin, ranger, rogue, monk, cleric, druid, wizard, sorcerer, warlock, bard", message);
         Assert.Equal(12, PartyArchetypes.Names.Count);
     }
 
@@ -130,7 +145,11 @@ public sealed class SimulatorValidationTests
         var spec = SimKit.Spec([SimKit.Pc(SimKit.Fighter2024, hp: 44, ac: 18, count: 20)], [SimKit.Monster(TestStatBlocks.Goblin, count: 20)], iterations: 100_000, roundCap: 100);
         var message = Refusal(spec);
         Assert.StartsWith("this simulation is too large: 100,000 fights × 40 combatants × round cap 100 = 400,000,000, over the limit of 20,000,000.", message);
-        Assert.Contains("Lower iterations", message);
+
+        // B·W1, W2 (decision D1 A): the refusal names the count that fits, so the retry is not a guess (haiku P09).
+        Assert.EndsWith(
+            "At most 5,000 fights fit: 40 combatants at round cap 100. Give iterations 5,000 or fewer, or lower the round cap (most fights end " +
+            "well before 20 rounds) or the number of combatants.", message);
     }
 
     [Fact]
@@ -205,13 +224,14 @@ public sealed class SimulatorValidationTests
         // The engine's rules the report must state: areas take the standing first and then those at 0 HP, Shield lasts
         // until the caster's next turn, and a condition an action imposes is worth something to the monster choosing it.
         var assumptions = SimulationPreparation.Prepare(SimKit.Spec([Fighter], [Ogre])).Assumptions;
+        // Worded shorter in Stage 1 (1.4, D13: the room went to the header), the same rules.
         Assert.Contains(assumptions, a => a.StartsWith("Areas catch the DMG's typical number of creatures", StringComparison.Ordinal) &&
                                           a.Contains("the standing ones first", StringComparison.Ordinal) &&
-                                          a.Contains("those lying at 0 HP", StringComparison.Ordinal));
-        Assert.Contains(assumptions, a => a.Contains("Shield (+5 AC) lasts until the start of the caster's next turn", StringComparison.Ordinal));
-        Assert.Contains(assumptions, a => a.Contains("a Parry whose text says melee attack covers only a melee attack", StringComparison.Ordinal));
-        Assert.Contains(assumptions, a => a.Contains("A condition an action imposes adds its worth times the chance it lands (an attack's hit, and a failed save where there is one)", StringComparison.Ordinal) &&
-                                          a.Contains("a tenth for exhaustion, nothing for deafened", StringComparison.Ordinal));
+                                          a.Contains("then those at 0 HP while there is room", StringComparison.Ordinal));
+        Assert.Contains(assumptions, a => a.Contains("Shield (+5 AC until the start of the caster's next turn)", StringComparison.Ordinal));
+        Assert.Contains(assumptions, a => a.Contains("Parry (that one attack; only a melee attack if its text says melee attack)", StringComparison.Ordinal));
+        Assert.Contains(assumptions, a => a.Contains("A condition an action imposes adds its worth times its chance to land", StringComparison.Ordinal) &&
+                                          a.Contains("a tenth for exhaustion.", StringComparison.Ordinal));
         Assert.DoesNotContain(assumptions, a => a.Contains("reactions other than Parry are not used", StringComparison.Ordinal));
     }
 
@@ -241,9 +261,10 @@ public sealed class SimulatorValidationTests
             iterations: 1_000, roundCap: 60, precision: 0.01);
         var message = Refusal(spec);
         Assert.StartsWith("this simulation is too large: 10,000 fights × 40 combatants × round cap 60 = 24,000,000, over the limit of 20,000,000. ", message);
+        // B·W1, W2 in precision mode: the round cap at which the first batch fits, and the iterations that fit instead.
         Assert.EndsWith(
-            "Lower the round cap (most fights end well before 20 rounds) or the number of combatants, or give fewer iterations instead of " +
-            "precision (it runs at least one batch of 10,000 fights).", message);
+            "Precision runs at least one batch of 10,000 fights, which fits at round cap 50 or lower (40 combatants): give round_cap 50 (most " +
+            "fights end well before 20 rounds), or iterations 8,300 or fewer instead of precision.", message);
     }
 
     [Theory]
@@ -507,4 +528,56 @@ public sealed class SimulatorValidationTests
     public void Resume_WithSurprise_IsRefused() =>
         Assert.Contains("surprise is \"enemies\"; a resumed fight has none (surprise belongs to a fight's first round).",
             Refusal(WithResume([Fighter], [Ogre], new FightResume([0, 1], 0, 1), surprise: "enemies")));
+
+    [Fact]
+    public void SaveEffectGivenAttacks_IsRefusedWithACompleteSaveEffect()
+    {
+        // haiku P03 tied its breath weapon to an attack of the same name; the refusal is a copy away from running.
+        var build = SimKit.Build(
+            """
+            { "name": "Ash Revenant", "level": 7,
+              "attacks": [{"name": "Claw", "count": 3, "to_hit": {"total": 8}, "damage": "2d8+5", "damage_type": "slashing", "ability_to_damage": false, "properties": ["melee"]}],
+              "modifiers": [{"kind": "save_effect", "name": "Cinder Breath", "dice": "12d6", "type": "fire", "ability": "dex", "dc": 16, "shape": "cone", "size": 30, "on_success": "half", "attacks": ["Cinder Breath"]}] }
+            """);
+        var enemy = new SimulationCombatant(new CombatantSpec { Name = "Ash Revenant", Build = build, Hp = 150, Ac = 16 });
+
+        var message = Refusal(SimKit.Spec([Fighter], [enemy]));
+
+        const string Complete = "{\"kind\": \"save_effect\", \"name\": \"Cinder Breath\", \"dice\": \"12d6\", \"type\": \"fire\", \"ability\": \"dex\", \"dc\": 16, " +
+                                "\"on_success\": \"half\", \"shape\": \"cone\", \"size\": 30}";
+        Assert.Equal(
+            "Invalid simulation: enemies item 1 (Ash Revenant) build: modifiers item 1 (save_effect \"Cinder Breath\"): does not take \"attacks\": a save_effect " +
+            "is an action of its own that forces a saving throw, not part of an attack. Leave it out, and drop any attack that only stands for it (an attack " +
+            $"rolls to hit); a save forced by a hit is condition_on_hit, which takes attacks. A complete save_effect: {Complete}.",
+            message);
+
+        // The save_effect it shows runs as given.
+        var fixedBuild = SimKit.Build(
+            """
+            { "name": "Ash Revenant", "level": 7,
+              "attacks": [{"name": "Claw", "count": 3, "to_hit": {"total": 8}, "damage": "2d8+5", "damage_type": "slashing", "ability_to_damage": false, "properties": ["melee"]}],
+              "modifiers": [MODIFIER] }
+            """.Replace("MODIFIER", Complete, StringComparison.Ordinal));
+        var report = Simulator.Run(SimKit.Spec([Fighter], [new SimulationCombatant(new CombatantSpec { Name = "Ash Revenant", Build = fixedBuild, Hp = 150, Ac = 16 })], iterations: 50), 1);
+        Assert.Equal(50, report.Iterations);
+    }
+
+    [Fact]
+    public void SaveEffectWithNothingButAttacks_IsShownWithTypicalValues()
+    {
+        var build = SimKit.Build(
+            """
+            { "name": "Drake", "level": 3,
+              "attacks": [{"name": "Bite", "to_hit": {"total": 5}, "damage": "1d10+3", "damage_type": "piercing", "ability_to_damage": false, "properties": ["melee"]}],
+              "modifiers": [{"kind": "save_effect", "attack": "Bite"}] }
+            """);
+
+        var message = Refusal(SimKit.Spec([Fighter], [new SimulationCombatant(new CombatantSpec { Build = build, Hp = 30, Ac = 14 })]));
+
+        Assert.EndsWith(
+            "does not take \"attack\": a save_effect is an action of its own that forces a saving throw, not part of an attack. Leave it out, and drop any " +
+            "attack that only stands for it (an attack rolls to hit); a save forced by a hit is condition_on_hit, which takes attacks. A complete save_effect: " +
+            "{\"kind\": \"save_effect\", \"name\": \"Breath\", \"ability\": \"dex\", \"dc\": 15, \"dice\": \"8d6\", \"type\": \"fire\", \"on_success\": \"half\"}.",
+            message);
+    }
 }

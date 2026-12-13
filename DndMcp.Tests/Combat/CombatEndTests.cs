@@ -150,8 +150,24 @@ public sealed class CombatEndTests
 
         Assert.Equal(
             "XP not awarded: no enemy was defeated or left, and no party sheet tracks XP. By the 2024 rules its enemies are worth 5,900 XP, 1,966 each for 3 " +
-            "(Crab has no stat block, so no XP). If the party beat them, award it: combat {\"action\": \"end\", \"xp\": 5900}.",
+            "(Crab has no stat block or cr, so no XP). If the party beat them, award it: combat {\"action\": \"end\", \"xp\": 5900}.",
             plan.Xp.Text);
+    }
+
+    [Fact]
+    public void Xp_ACustomCombatantWithACr_IsWorthItsCrsXp_DefeatedOrNot()
+    {
+        // K3: a homebrew fight of custom combatants was worth 0 XP ("no stat block"); a cr gives each its XP, counted as a
+        // stat block's is.
+        var s = Add(FightB(), new AddEntry { Name = "Trainer", Hp = HpChoice.Of(5), Cr = Domain.Encounters.ChallengeRating.Parse("1/2") }).Next;
+        s = Step(s, new DamageOp(["trainer"]) { Amount = 5 }).Next;
+
+        var plan = Plan(KillAboleth(s));
+        Assert.Equal(5_900 + 100, plan.Xp.Worth);
+
+        var unbeaten = Plan(s, new EndOptions(DryRun: true), SheetsB().ToDictionary(p => p.Key, p => p.Value with { Xp = null }));
+        Assert.Equal(100, unbeaten.Xp.Worth);
+        Assert.DoesNotContain("no stat block", unbeaten.Xp.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -283,7 +299,7 @@ public sealed class CombatEndTests
 
         Assert.Equal(
             "XP not awarded (the defeated and left enemies are worth no XP). By the 2024 rules this fight is worth 0 XP, 0 each for 3 (Crab has no stat " +
-            "block, so no XP).",
+            "block or cr, so no XP).", // K3: a custom combatant's cr would give it XP, so the line names the fix
             plan.Xp.Text);
     }
 
@@ -661,7 +677,8 @@ public sealed class CombatEndTests
     public void Rounds_MoreThanTenLeftPersistWithRemainingAndNote_TenOrFewerEnd()
     {
         var s = FightB(); // the monk's turn, round 1
-        s = Step(s, new ConditionOp(["dragon-slayer"]) { Add = ["Haste"], Duration = "11 rounds", Effect = new EffectInput(Ac: 2) }).Next;
+        // The monk casts it: a source given (K2: with none, an effect that needs no source has none).
+        s = Step(s, new ConditionOp(["dragon-slayer"]) { Add = ["Haste"], Duration = "11 rounds", Effect = new EffectInput(Ac: 2), Source = "fishman-monk" }).Next;
         s = Step(s, new ConditionOp(["dragon-slayer"]) { Add = ["Bless"], Duration = "10 rounds" }).Next;
         var slayer = Plan(s, new EndOptions(Xp: 0)).WriteBacks.Single(w => w.EntityId == "e-slayer");
         Assert.Equal(
@@ -847,7 +864,7 @@ public sealed class CombatEndTests
     public void Persisted_TheNoteIsFromTheEncounterAndRound_ThenTheConditionsOwnNote_TheSourceItsSafeName()
     {
         var s = FightB(); // the monk's turn, round 1
-        s = Step(s, new ConditionOp(["dragon-slayer"]) { Add = ["Haste"], Duration = "11 rounds" }).Next;
+        s = Step(s, new ConditionOp(["dragon-slayer"]) { Add = ["Haste"], Duration = "11 rounds", Source = "fishman-monk" }).Next;
         var slayer = s.Named("The amethyst Dragon Slayer");
         s = s with
         {

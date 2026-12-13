@@ -243,8 +243,44 @@ internal sealed partial class MonsterReading
             return [];
         }
 
+        if (FormsWithAction(reference) is { Count: > 0 } owners)
+        {
+            _log.Note(
+                $"{Capitalize(where)}: {owners[0].Action} is an action of {string.Join(" and ", owners.Select(o => o.Form))} only; " +
+                "this form cannot use it, so that step does nothing here.");
+            return [];
+        }
+
         _log.Unresolved(where, $"It refers to \"{reference}\", which is not one of its actions or spells; that step is left out.");
         return [];
+    }
+
+    /// <summary>
+    /// The sibling forms (by name, with the action's own name) whose own actions include <paramref name="reference"/>. The SRD prints one stat block
+    /// for a creature with forms and tags attacks "(Vampire Form Only)" or "(Bat or Vampire Form Only)"; the data splits
+    /// it into one record per form and keeps each attack only in the forms that may use it, but copies every legendary
+    /// action to every form. So the bat form's legendary Unarmed Strike names an attack the bat form rightly lacks: in
+    /// that form the step does nothing, which is the rule, not a dangling reference. Only a name some sibling form has
+    /// qualifies, so a real dangling reference still warns.
+    /// </summary>
+    private List<(string Form, string Action)> FormsWithAction(string reference)
+    {
+        var owners = new List<(string Form, string Action)>();
+        foreach (var slug in _m.Forms)
+        {
+            if (_lookup.Get(Edition, SrdKinds.Monster, slug) is not { } doc)
+            {
+                continue;
+            }
+
+            var form = MonsterRecord.Read(doc);
+            if (form.Actions.Concat(form.BonusActions).FirstOrDefault(a => Singular(Key(a.Name)) == Singular(Key(reference))) is { } action)
+            {
+                owners.Add((form.Name, ProseText.StripParentheticals(action.Name)));
+            }
+        }
+
+        return owners;
     }
 
     private static string Key(string name) => ProseText.StripParentheticals(name).ToLowerInvariant();

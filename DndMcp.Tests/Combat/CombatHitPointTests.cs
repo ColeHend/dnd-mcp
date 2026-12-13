@@ -693,6 +693,22 @@ public sealed class CombatHitPointTests
         Assert.Empty(Step(Fight(E2024, ("A", 20), ("B", 15)), new DamageOp(["B"]) { Amount = 2 }).Of(K.UnconsciousCrit));
     }
 
+    [Fact]
+    public void UnconsciousCrit_NotForACreatureTheHitKills_StillFirstForOneItLeavesAlive()
+    {
+        // Review n8 (recheck-2 dk): "Grunt 2 is unconscious: a hit from within 5 ft is a Critical Hit" came just before
+        // "Grunt 2 dies": a critical no longer counts on a creature the hit kills. One it leaves alive keeps the line, before
+        // the hit's own lines, as before.
+        var s = Step(Fight(E2024, ("A", 20), ("B", 15), ("C", 10)), new ConditionOp(["B", "C"]) { Add = ["unconscious"] }).Next;
+        var killed = Step(s, new DamageOp(["B"]) { Amount = 99 });
+        Assert.True(killed.Next.Named("B").Dead);
+        Assert.Empty(killed.Of(K.UnconsciousCrit));
+
+        var bloodied = Step(s, new DamageOp(["B", "C"]) { Amount = 5 });
+        Assert.Equal(["B", "C"], bloodied.Of(K.UnconsciousCrit).Select(r => r.Text[..1]));
+        Assert.Equal(K.UnconsciousCrit, bloodied.Reminders.First(r => r.CombatantId == bloodied.Next.Named("C").Id).Kind);
+    }
+
     [Theory]
     [InlineData(2, false)]
     [InlineData(3, true)]

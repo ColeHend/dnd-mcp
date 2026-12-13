@@ -489,6 +489,39 @@ public sealed class CombatLifecycleTests
     }
 
     [Fact]
+    public void Resolve_ANameInACampaignWithNoEncounters_SaysItHasNone()
+    {
+        // B·F7: with no encounter there is no name to list, so the refusal says so and gives the start call; told only "no
+        // encounter by that name", a model guesses other names.
+        using var w = CombatWorld.Dm();
+        using var connection = w.Open();
+
+        var refused = Assert.Throws<DndInputException>(() => EncounterResolver.Resolve(connection, w.Campaign, "goblin ambush"));
+
+        Assert.Equal("encounter \"goblin ambush\": no encounter by that name in sea, which has no encounters: start one with " +
+                     "combat {\"action\": \"start\", \"name\": …, \"campaign\": \"sea\"}.", refused.Message);
+    }
+
+    [Fact]
+    public void Resolve_ANameAmongManyEncounters_ListsEightAndCountsTheRest()
+    {
+        // The listing is capped (EncounterResolver.MaxListed): the fights that can still be addressed first, newest ended next.
+        using var w = CombatWorld.Dm();
+        for (var i = 1; i <= 10; i++)
+        {
+            w.Combat.Start(w.Campaign, new StartRequest { Name = $"Fight {i}", AddParty = false });
+            w.Combat.End(w.Campaign, null, new EndRequest());
+        }
+
+        using var connection = w.Open();
+        var refused = Assert.Throws<DndInputException>(() => EncounterResolver.Resolve(connection, w.Campaign, "Wolves"));
+
+        Assert.EndsWith(", and 2 more.", refused.Message, StringComparison.Ordinal);
+        Assert.StartsWith("encounter \"Wolves\": no encounter by that name in sea. Encounters: \"Fight 10\" (ended), \"Fight 9\" (ended)",
+            refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Step_WithNoFightRunning_IsRefusedWithTheStartCall()
     {
         using var w = CombatWorld.Dm();

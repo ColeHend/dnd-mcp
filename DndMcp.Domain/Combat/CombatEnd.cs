@@ -781,6 +781,15 @@ public static class CombatEnd
     // -------------------------------------------------------------------------------------------------------------------
     // XP
 
+    /// <summary>
+    /// What a defeated enemy is worth: its stat block's XP (in or out of the lair), a custom combatant's CR's XP (K3), or
+    /// null for a combatant with neither.
+    /// </summary>
+    internal static int? Xp(CombatantState c, bool lair) =>
+        c.StatBlock is { } block ? StatBlockFacts.Xp(block, lair)
+        : c.Custom?.Cr is { } cr ? Encounters.ChallengeRatingTables.Xp(cr)
+        : null;
+
     private static XpSummary PlanXp(
         EncounterState state, EndOptions options, EndInputs inputs,
         Dictionary<string, (CombatantState Combatant, CharacterSheet Current, CharacterSheet Next, List<string> Notes)> sheets,
@@ -793,9 +802,9 @@ public static class CombatEnd
         var counted = state.Combatants.Where(c => c.Side == S.Enemy && (c.Defeated || c.Dead || c.Removed)).ToList();
         foreach (var enemy in counted)
         {
-            if (enemy.StatBlock is { } block)
+            if (Xp(enemy, state.Lair) is { } xp)
             {
-                worth += StatBlockFacts.Xp(block, state.Lair);
+                worth += xp;
             }
             else
             {
@@ -806,7 +815,7 @@ public static class CombatEnd
         var party = state.Combatants.Where(c => c.Side == S.Party && c.IsSheetSeeded && c.EntityId is not null).ToList();
         var recipients = party.Where(c => !c.Removed && sheets.ContainsKey(c.EntityId!)).ToList();
         var tracks = party.Any(c => sheets.TryGetValue(c.EntityId!, out var s) && s.Current.Xp is not null);
-        var unratedText = unrated.Count == 0 ? string.Empty : $" ({string.Join(", ", unrated)} {(unrated.Count == 1 ? "has" : "have")} no stat block, so no XP)";
+        var unratedText = unrated.Count == 0 ? string.Empty : $" ({string.Join(", ", unrated)} {(unrated.Count == 1 ? "has" : "have")} no stat block or cr, so no XP)";
         var rules = state.Ruleset;
         int award;
         if (options.Xp is { } given)
@@ -903,13 +912,13 @@ public static class CombatEnd
         Dictionary<string, (CombatantState Combatant, CharacterSheet Current, CharacterSheet Next, List<string> Notes)> sheets, List<string> lines)
     {
         var enemies = state.Combatants.Where(c => c.Side == S.Enemy).ToList();
-        var total = enemies.Where(e => e.StatBlock is not null).Sum(e => StatBlockFacts.Xp(e.StatBlock!, state.Lair));
+        var total = enemies.Sum(e => Xp(e, state.Lair) ?? 0);
         if (total == 0 || recipients.Count == 0)
         {
             return null;
         }
 
-        var unrated = enemies.Where(e => e.StatBlock is null).Select(e => e.Name).ToList();
+        var unrated = enemies.Where(e => Xp(e, state.Lair) is null).Select(e => e.Name).ToList();
         var share = total / recipients.Count;
         string how;
         if (options.DryRun)
@@ -931,7 +940,7 @@ public static class CombatEnd
 
         return $"XP not awarded: no enemy was defeated or left{(tracks ? string.Empty : ", and no party sheet tracks XP")}. By the {state.Ruleset} rules its " +
                $"enemies are worth {X(total)} XP, {X(share)} each for {N(recipients.Count)}" +
-               $"{(unrated.Count == 0 ? string.Empty : $" ({string.Join(", ", unrated)} {(unrated.Count == 1 ? "has" : "have")} no stat block, so no XP)")}. " +
+               $"{(unrated.Count == 0 ? string.Empty : $" ({string.Join(", ", unrated)} {(unrated.Count == 1 ? "has" : "have")} no stat block or cr, so no XP)")}. " +
                $"If the party beat them, {how}.";
     }
 

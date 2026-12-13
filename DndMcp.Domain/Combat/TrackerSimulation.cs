@@ -8,19 +8,21 @@ using DndMcp.Domain.Simulation.Archetypes;
 using C = DndMcp.Domain.Simulation.StatBlockValues.Conditions;
 using D = DndMcp.Domain.Combat.CombatValues.Durations;
 using E = DndMcp.Domain.Combat.CombatValues.ExpiryPoints;
+using ES = DndMcp.Domain.Campaign.CampaignValues.EncounterStatuses;
 using R = DndMcp.Domain.Combat.CombatValues.ResourceKeys;
 using S = DndMcp.Domain.Campaign.CampaignValues.CombatSides;
 using SD = DndMcp.Domain.Simulation.StatBlockValues.Durations;
 
 namespace DndMcp.Domain.Combat;
 
-/// <summary>A current party member for an encounter with no party-side combatants (D8's roster): its entity, name and sheet.</summary>
+/// <summary>A current party member for a planned encounter (D8's roster, which combat start adds): its entity, name and sheet.</summary>
 public sealed record PartyMemberSheet(string EntityId, string Name, CharacterSheet? Sheet);
 
 /// <summary>
 /// What <see cref="TrackerSimulation.Build"/> reads besides the encounter: the CURRENT sheets of its sheet-seeded
-/// combatants' characters (by entity id), the campaign's current party (D8) for a planned encounter with no party-side
-/// combatants, whether to resume from the live state, and the rulings the run will use.
+/// combatants' characters (by entity id), the campaign's current party (D8) for a planned encounter (the members not in
+/// it yet join, as combat start's add_party adds them), whether to resume from the live state, and the rulings the run
+/// will use.
 /// </summary>
 public sealed record TrackerSimulationInputs
 {
@@ -48,7 +50,14 @@ public sealed record TrackerSimulationResult(
     FightResume? Resume,
     bool Lair,
     IReadOnlyList<string> Notes,
-    IReadOnlyList<string> Assumptions);
+    IReadOnlyList<string> Assumptions)
+{
+    /// <summary>
+    /// <c>Caveat: </c> lines that outrank the run's own (<see cref="TrackerSimulation.LeadCaveats"/>): under
+    /// <c>from_state</c>, enemies asleep above 0 HP that are left out, since that changes who is in the fight (review R1.2).
+    /// </summary>
+    public IReadOnlyList<string> Caveats { get; init; } = [];
+}
 
 /// <summary>
 /// Turns an encounter into the simulator's input (contract §6.11, S's types): the party from sheets (<see cref="SheetSimulation.Entry"/>,
@@ -136,12 +145,34 @@ public static class TrackerSimulation
             return;
         }
 
-        var why = notes.Count == 0 ? string.Empty : " (" + string.Join(" ", notes) + ")";
+        // The notes come before the fix as sentences of their own: wrapped in parentheses they nested the notes' own
+        // (review merge.3, ux.13: "...(add it with srd to simulate it).): add party members ...").
         var fix = side == "party"
             ? "add party members with sheets (combat add with character)" + (fromState ? "." : ", or give party in the call.")
             : "add enemies from stat blocks (combat add with srd)" + (fromState ? "." : ", or give enemies in the call.");
-        throw new DndInputException($"The encounter has no {side} to simulate{why}: {fix}");
+        throw new DndInputException(notes.Count == 0
+            ? $"The encounter has no {side} to simulate: {fix}"
+            : $"The encounter has no {side} to simulate. {string.Join(" ", notes)} To simulate it, {fix}");
     }
+
+    /// <summary>
+    /// The report with <paramref name="caveats"/> (<see cref="TrackerSimulationResult.Caveats"/>) first and the run's own
+    /// after them, within the caveat cap (<see cref="SimulationCaveats.Max"/>): what changes who is in the fight comes before
+    /// what the simulator gets wrong about the fight it runs. The same report when there are none.
+    /// </summary>
+    public static SimulationReport LeadCaveats(SimulationReport report, IReadOnlyList<string> caveats)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(caveats);
+        return caveats.Count == 0 ? report : report with { Caveats = [.. caveats.Concat(report.Caveats).Take(SimulationCaveats.Max)] };
+    }
+
+    /// <summary>
+    /// The way out for a party member with no sheet (Stage 1, lane C's C-1): a class archetype needs no sheet and no
+    /// campaign. <c>balance_simulate</c>'s character lookup prints it, and so does a planned fight's note on a current party
+    /// member that combat start would add with no sheet (review R2.1).
+    /// </summary>
+    public const string ArchetypeInstead = "A member with no sheet can go in as an archetype entry of its class and level, e.g. {\"archetype\": \"fighter\", \"level\": 5}.";
 
     // -------------------------------------------------------------------------------------------------------------------
     // The encounter as a fresh fight
@@ -152,24 +183,34 @@ public static class TrackerSimulation
         var assumptions = new List<string>();
         var party = new List<SimulationCombatant>();
         var members = state.Combatants.Where(c => c.Side is S.Party or S.Ally && !c.Removed).OrderBy(c => c.OrderKey).ToList();
-        if (members.Count > 0)
+        foreach (var c in members)
         {
-            foreach (var c in members)
+            if (PartyEntry(state, c, inputs, notes, assumptions) is { } entry)
             {
-                if (PartyEntry(state, c, inputs, notes, assumptions) is { } entry)
-                {
-                    party.Add(entry);
-                }
+                party.Add(entry);
             }
         }
-        else if (inputs.CampaignParty.Count > 0)
+
+        // A planned fight is fought as combat start would seat it (review R2.1): start's add_party (on unless the start
+        // call says false; prepare records no choice) adds every current party member whose entity is not in the fight
+        // yet, on any side or removed, after the combatants already there and in roster order. Adding them only when the
+        // party side was empty left the PCs out of a fight whose party side held only custom pets, with no word of them,
+        // and the run read 0% where the started fight read 75%. An active or paused fight's start already added them.
+        var inFight = state.Combatants.Select(c => c.EntityId).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var joining = state.Status == ES.Planned ? inputs.CampaignParty.Where(m => !inFight.Contains(m.EntityId)).ToList() : [];
+        if (joining.Count > 0)
         {
-            notes.Add($"The party is the campaign's current party ({string.Join(", ", inputs.CampaignParty.Select(m => m.Name))}): the encounter has no party combatants yet.");
-            foreach (var member in inputs.CampaignParty)
+            var names = string.Join(", ", joining.Select(m => m.Name));
+            notes.Add(members.Count == 0
+                ? $"The party is the campaign's current party ({names}): the encounter has no party combatants yet, and combat start adds them unless given add_party false."
+                : $"The party also takes the campaign's current party members not in the encounter yet ({names}): combat start adds them unless given add_party false.");
+            var unsheeted = false;
+            foreach (var member in joining)
             {
                 if (member.Sheet is null)
                 {
                     notes.Add($"{member.Name} is left out: no sheet (give it one with campaign_character update).");
+                    unsheeted = true;
                     continue;
                 }
 
@@ -178,14 +219,24 @@ public static class TrackerSimulation
                     party.Add(new SimulationCombatant(entry));
                 }
             }
+
+            if (unsheeted)
+            {
+                notes.Add(ArchetypeInstead);
+            }
         }
 
         var groups = new List<(CombatantSpec Spec, StatBlock Block, int Count)>();
+        var custom = new List<SimulationCombatant>();
         foreach (var c in state.Combatants.Where(c => c.Side == S.Enemy && !c.Removed).OrderBy(c => c.OrderKey))
         {
             if (c.StatBlock is not { } block)
             {
-                notes.Add($"{c.Name} is left out: a custom combatant has no stat block (add it with srd to simulate it).");
+                if (CustomEntry(state, c, inputs, notes, fromState: false) is { } typical)
+                {
+                    custom.Add(typical);
+                }
+
                 continue;
             }
 
@@ -201,7 +252,7 @@ public static class TrackerSimulation
             }
         }
 
-        var enemies = groups.Select(g => new SimulationCombatant(g.Count > 1 ? g.Spec with { Count = g.Count } : g.Spec, g.Block)).ToList();
+        var enemies = groups.Select(g => new SimulationCombatant(g.Count > 1 ? g.Spec with { Count = g.Count } : g.Spec, g.Block)).Concat(custom).ToList();
         Omitted(state, notes, fromState: false);
         return new TrackerSimulationResult(party, enemies, null, state.Lair, notes, assumptions);
     }
@@ -228,11 +279,76 @@ public static class TrackerSimulation
             return new SimulationCombatant(MonsterSpec(c, block), block);
         }
 
-        notes.Add(c.EntityHandle is { } handle
-            ? $"{c.Name} is left out: it has no sheet in the fight and no stat block ({Reseed(handle, inputs)}; or add it with srd)."
-            : $"{c.Name} is left out: a custom combatant has no stat block (add it with srd to simulate it).");
-        return null;
+        if (c.EntityHandle is { } handle)
+        {
+            notes.Add($"{c.Name} is left out: it has no sheet in the fight and no stat block ({Reseed(handle, inputs)}; or add it with srd).");
+            return null;
+        }
+
+        return CustomEntry(state, c, inputs, notes, fromState: false);
     }
+
+    /// <summary>
+    /// A custom combatant (a typed name: no stat block, no sheet, K3) as a typical creature of its CR (review F-C1): a build
+    /// sized as <see cref="SimulationInput.NotFoundBuild"/> sizes a creature the SRD lacks, with its own hp and ac (else the
+    /// typical ones) and its resistances; one note names the assumption and what is not simulated. With no CR it is left out,
+    /// the note giving the set call that adds one and the other way to run it. "Add it with srd" could not be followed for
+    /// a homebrew creature, which has no SRD entry: K3 made custom combatants the normal way to run one.
+    /// </summary>
+    private static SimulationCombatant? CustomEntry(EncounterState state, CombatantState c, TrackerSimulationInputs inputs, List<string> notes, bool fromState)
+    {
+        var side = c.Side == S.Enemy ? "enemies" : "party";
+        if (c.Custom?.Cr is not { } cr)
+        {
+            var set = CombatCalls.Combat(
+                "set",
+                ("encounter", state.Status == CampaignValues.EncounterStatuses.Active ? null : state.Name),
+                ("combatants", new[] { CombatCalls.Object(("name", c.Name), ("cr", CombatCalls.Fill)) }),
+                ("campaign", inputs.CampaignSlug));
+            notes.Add($"{c.Name} is left out: a custom combatant is simulated as a typical creature of its CR, and it has none; give it one: {set}" +
+                      (fromState
+                          ? $"; or simulate without from_state and give it in the call's {side} as a build with hp and ac."
+                          : $"; or give it in this call's {side} as a build with hp and ac."));
+            return null;
+        }
+
+        var custom = c.Custom;
+        var typical = SimulationInput.Typical(state.Ruleset, cr, c.MaxHp, c.Ac);
+        var spec = SimulationInput.TypicalEntry(c.Name, state.Ruleset, typical, custom.Resist) with
+        {
+            DeathSaves = c.Side == S.Enemy && c.MakesDeathSaves ? true : null,
+        };
+        var own = (c.MaxHp is not null, c.Ac is not null) switch
+        {
+            (true, true) => $"its own hp {N(typical.HitPoints)} and ac {N(typical.ArmorClass)}",
+            (true, false) => $"its own hp {N(typical.HitPoints)} and the typical ac {N(typical.ArmorClass)}",
+            (false, true) => $"the typical hp {N(typical.HitPoints)} and its own ac {N(typical.ArmorClass)}",
+            _ => $"the typical hp {N(typical.HitPoints)} and ac {N(typical.ArmorClass)}",
+        };
+        var resist = custom.Resist.Count == 0 ? string.Empty
+            : custom.Resist.Contains(Rules.DamageAdjustmentEntry.AllTypes, StringComparer.Ordinal) ? ", resisting all damage"
+            : $", resisting {Join(custom.Resist)}";
+        var left = new List<string>();
+        if (custom.Immune.Count > 0)
+        {
+            left.Add($"immunity to {Join(custom.Immune)}");
+        }
+
+        if (custom.Vulnerable.Count > 0)
+        {
+            left.Add($"vulnerability to {Join(custom.Vulnerable)}");
+        }
+
+        notes.Add($"{c.Name}: no stat block; run as a typical CR {cr} creature (to-hit +{N(typical.ToHit)}, " +
+                  $"{(typical.Attacks == 1 ? "1 attack" : $"{N(typical.Attacks)} attacks")} of {typical.Damage}) with {own}{resist}." +
+                  (left.Count == 0 ? string.Empty
+                      : $" Its {string.Join(" and ", left)} {(left.Count == 1 ? "is" : "are")} not simulated: a build takes only resistances."));
+        return new SimulationCombatant(spec);
+
+        static string Join(IReadOnlyList<string> types) => types.Count == 1 ? types[0] : string.Join(", ", types.Take(types.Count - 1)) + " and " + types[^1];
+    }
+
+    private static string N(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// The fix for a member in the fight without its sheet (review C04): <c>add {character}</c> of an entity already in the
@@ -326,6 +442,7 @@ public static class TrackerSimulation
 
         // Who is in: the living, and the dead or defeated that are the source of something still running (placeholders).
         var chosen = new List<(CombatantState Combatant, bool Placeholder)>();
+        var asleep = new List<string>();
         foreach (var c in state.Combatants.OrderBy(c => c.OrderKey))
         {
             if (c.Side == S.Neutral || c.Removed)
@@ -346,6 +463,22 @@ public static class TrackerSimulation
             // source of something still running, else left out.
             var heldOrOut = !c.Dead && !c.Defeated && !c.MakesDeathSaves && c.HpKnown && (c.Hp == 0 || c.KnockedOut);
             var down = c.Dead || c.Defeated || heldOrOut;
+
+            // An enemy struck out as defeated only because it sleeps above 0 HP (review R1.2: Sleep through concentration, an
+            // unconscious that ends on a save) stays out, as a defeated one does: the engine has no sleep that ends on damage,
+            // so seeding its Unconscious would keep it asleep through every hit. But never silently: the odds assume it never
+            // wakes, which a note and a caveat say, with the call that wakes it first.
+            if (c.Defeated && CombatTurns.Asleep(c))
+            {
+                asleep.Add(c.Name);
+                var hp = c.HpKnown && c.EffectiveMaxHp(state.Ruleset) is { } max
+                    ? $" at {N(c.Hp ?? 0)}/{N(max)} HP"
+                    : string.Empty;
+                var wake = CombatCalls.Combat("condition", ("targets", new[] { c.Address }), ("remove", new[] { C.Unconscious }), ("campaign", inputs.CampaignSlug));
+                notes.Add($"{c.Name} is left out: unconscious from a condition{hp}, which the tracker counts as defeated. If it can wake during the " +
+                          $"fight, end the condition first ({wake}) or simulate without from_state.");
+            }
+
             if (down && !sources.Contains(c.Id))
             {
                 if (heldOrOut)
@@ -388,13 +521,16 @@ public static class TrackerSimulation
                 block = monster;
                 spec = MonsterSpec(c, monster) with { Name = c.Name, DeathSaves = c.MakesDeathSaves ? true : null };
             }
+            else if (!c.IsSheetSeeded && c.EntityHandle is null)
+            {
+                // A typed name (review F-C1, combat.11): the same typical-creature entry, or note, as a fresh fight's.
+                spec = CustomEntry(state, c, inputs, notes, fromState: true)?.Spec;
+            }
             else
             {
                 notes.Add(c.IsSheetSeeded
                     ? $"{c.Name} is left out: its sheet no longer exists."
-                    : c.EntityHandle is { } handle
-                        ? $"{c.Name} is left out: it has no sheet in the fight and no stat block ({Reseed(handle, inputs)})."
-                        : $"{c.Name} is left out: it has no sheet in the fight and no stat block.");
+                    : $"{c.Name} is left out: it has no sheet in the fight and no stat block ({Reseed(c.EntityHandle!, inputs)}).");
             }
 
             if (spec is not null)
@@ -428,7 +564,25 @@ public static class TrackerSimulation
         var party = built.Take(partySide.Count(x => specs.ContainsKey(x.Combatant.Id))).ToList();
         var enemies = built.Skip(party.Count).ToList();
         Omitted(state, notes, fromState: true);
-        return new TrackerSimulationResult(party, enemies, new FightResume(resumeOrder, startAt, round), state.Lair, notes, assumptions);
+        return new TrackerSimulationResult(party, enemies, new FightResume(resumeOrder, startAt, round), state.Lair, notes, assumptions)
+        {
+            Caveats = asleep.Count == 0
+                ? []
+                : [$"Caveat: {Names(asleep)} (unconscious above 0 HP) {(asleep.Count == 1 ? "is" : "are")} left out; these odds assume " +
+                   $"{(asleep.Count == 1 ? "it never wakes" : "they never wake")}."],
+        };
+    }
+
+    /// <summary>"A", "A and B", "A, B and C", at most four names then "and N more".</summary>
+    private static string Names(IReadOnlyList<string> names)
+    {
+        const int most = 4;
+        if (names.Count > most)
+        {
+            return $"{string.Join(", ", names.Take(most))} and {(names.Count - most).ToString(CultureInfo.InvariantCulture)} more";
+        }
+
+        return names.Count == 1 ? names[0] : $"{string.Join(", ", names.Take(names.Count - 1))} and {names[^1]}";
     }
 
     /// <summary>

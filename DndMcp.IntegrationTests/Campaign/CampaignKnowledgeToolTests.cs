@@ -330,7 +330,7 @@ public sealed class CampaignKnowledgeToolTests : IClassFixture<McpServerHarness>
     [Theory]
     [InlineData("""{"campaign": "@S"}""", "missing required argument 'action'")]
     [InlineData("""{"campaign": "@S", "action": "record", "targets": ["f:1"], "knowers": [{"who": "party", "knownas": "x"}]}""",
-        "argument 'knowers' item 1 has unknown field 'knownas' (fields: who, state, known_as, how, via, session, note)")]
+        "argument 'knowers' item 1 has unknown field 'knownas' (did you mean 'known_as'?)")]
     [InlineData("""{"campaign": "@S", "action": "ledger", "about": "character:x"}""", "argument 'about' should be array")]
     public async Task CallTool_ArgumentsTheSchemaRefuses_GuardNamesThem(string arguments, string problem)
     {

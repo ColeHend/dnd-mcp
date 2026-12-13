@@ -31,6 +31,12 @@ internal sealed class RunTally
     /// </summary>
     public long AnyDying;
 
+    /// <summary>
+    /// Fights that ended with at least one party member dead or dying (<see cref="AnyDeath"/> or <see cref="AnyDying"/>):
+    /// the headline's lead figure, since a dying member's death saves are never rolled and "dies" alone understates a wipe.
+    /// </summary>
+    public long AnyDeadOrDying;
+
     public long RoundsSum;
     public long RoundsSquares;
     public readonly long[] RoundsHistogram;
@@ -45,6 +51,9 @@ internal sealed class RunTally
 
     /// <summary>The variant's fights that ended with a party member dying (<see cref="AnyDying"/>'s twin).</summary>
     public long VariantAnyDying;
+
+    /// <summary>The variant's fights that ended with a party member dead or dying (<see cref="AnyDeadOrDying"/>'s twin).</summary>
+    public long VariantAnyDeadOrDying;
     public long VariantRoundsSum;
     public long VariantRoundsSquares;
     public long WinDiffSum;
@@ -55,6 +64,8 @@ internal sealed class RunTally
     public long DeathDiffSquares;
     public long DyingDiffSum;
     public long DyingDiffSquares;
+    public long DeadOrDyingDiffSum;
+    public long DeadOrDyingDiffSquares;
 
     /// <summary>One fight's outcome and creatures; returns what the variant's same fight is paired against.</summary>
     public (bool Win, bool AnyDeath, bool AnyDying) Add(FightOutcome outcome, Creature[] creatures)
@@ -96,6 +107,11 @@ internal sealed class RunTally
             AnyDying++;
         }
 
+        if (anyDeath || anyDying)
+        {
+            AnyDeadOrDying++;
+        }
+
         foreach (var entry in Entries)
         {
             entry.Add(creatures);
@@ -131,6 +147,11 @@ internal sealed class RunTally
             VariantAnyDying++;
         }
 
+        if (anyDeath || anyDying)
+        {
+            VariantAnyDeadOrDying++;
+        }
+
         VariantRoundsSum += variant.Rounds;
         VariantRoundsSquares += (long)variant.Rounds * variant.Rounds;
         var winDiff = (win ? 1 : 0) - (baseline.Win ? 1 : 0);
@@ -145,6 +166,9 @@ internal sealed class RunTally
         var dyingDiff = (anyDying ? 1 : 0) - (baseline.AnyDying ? 1 : 0);
         DyingDiffSum += dyingDiff;
         DyingDiffSquares += dyingDiff * dyingDiff;
+        var eitherDiff = (anyDeath || anyDying ? 1 : 0) - (baseline.AnyDeath || baseline.AnyDying ? 1 : 0);
+        DeadOrDyingDiffSum += eitherDiff;
+        DeadOrDyingDiffSquares += eitherDiff * eitherDiff;
     }
 
     public void Merge(RunTally other)
@@ -155,6 +179,7 @@ internal sealed class RunTally
         Draws += other.Draws;
         AnyDeath += other.AnyDeath;
         AnyDying += other.AnyDying;
+        AnyDeadOrDying += other.AnyDeadOrDying;
         RoundsSum += other.RoundsSum;
         RoundsSquares += other.RoundsSquares;
         for (var i = 0; i < RoundsHistogram.Length; i++)
@@ -175,6 +200,7 @@ internal sealed class RunTally
         VariantWins += other.VariantWins;
         VariantAnyDeath += other.VariantAnyDeath;
         VariantAnyDying += other.VariantAnyDying;
+        VariantAnyDeadOrDying += other.VariantAnyDeadOrDying;
         VariantRoundsSum += other.VariantRoundsSum;
         VariantRoundsSquares += other.VariantRoundsSquares;
         WinDiffSum += other.WinDiffSum;
@@ -185,6 +211,8 @@ internal sealed class RunTally
         DeathDiffSquares += other.DeathDiffSquares;
         DyingDiffSum += other.DyingDiffSum;
         DyingDiffSquares += other.DyingDiffSquares;
+        DeadOrDyingDiffSum += other.DeadOrDyingDiffSum;
+        DeadOrDyingDiffSquares += other.DeadOrDyingDiffSquares;
     }
 }
 

@@ -23,7 +23,8 @@ public sealed class CombatToolArgumentTests : IClassFixture<CombatToolArgumentTe
 {
     private const string NoCampaigns =
         "An error occurred invoking 'combat': There are no campaigns yet. Create one with campaign {\"action\": \"create\", \"name\": \"…\", " +
-        "\"role\": \"player\" or \"dm\", \"ruleset\": \"2024\"}.";
+        "\"role\": \"player\" or \"dm\", \"ruleset\": \"2024\"}. " +
+        "Fight odds, encounter difficulty and DPR need no campaign: e.g. balance_simulate with {\"archetype\": \"fighter\", \"level\": 5} entries.";
 
     private readonly McpServerHarness _server;
 
@@ -257,7 +258,9 @@ public sealed class CombatToolArgumentTests : IClassFixture<CombatToolArgumentTe
         // 2,048-character budget (add_party's default lives in its parameter description, as every default does).
         var description = (await _server.Client.ListToolsAsync()).Single(t => t.Name == "combat").Description!;
 
-        Assert.Contains("\n- set: combatants already in (hp, ac, init_bonus, side, hidden, death_saves, max_hp_reduction).\n", description, StringComparison.Ordinal);
+        // K3: and a custom combatant's resist, immune, vulnerable, cr and uses, which add names.
+        Assert.Contains("\n- set: combatants already in (hp, ac, init_bonus, side, hidden, death_saves, max_hp_reduction; custom: as add).\n", description, StringComparison.Ordinal);
+        Assert.Contains("custom only: resist, immune, vulnerable, cr, uses {name: n}}].\n", description, StringComparison.Ordinal);
         Assert.Contains("\n- start: name or encounter (a prepared fight), add_party, lair, edition, combatants, surprised.\n", description, StringComparison.Ordinal);
         Assert.InRange(description.Length, 1, 2_048);
     }

@@ -178,6 +178,56 @@ public sealed partial class CombatEndTests
     }
 
     [Fact]
+    public void Unreadable_AStatBlockValueThatIsAJsonObject_SaysANewerBuildMayHaveWrittenIt_NotToRestoreABackup()
+    {
+        // Review F-C7 (store.json then down.json): 0.7.0 read 0.7.1's custom-combatant stats as a damaged snapshot and told
+        // the reader to restore a backup, which throws away the work done since. A well-formed object this build cannot read
+        // now names a newer build as the likely writer; text that is not JSON still reads as damage.
+        using var w = HeroInAFight();
+        w.F.Db.WriteBehindTheServer("UPDATE combatant SET statblock = '{\"later\":{\"cr\":\"2\"}}' WHERE name = 'Ogre'");
+
+        var refused = Assert.Throws<CampaignStoreUnavailableException>(() => w.Reader.State(w.Campaign)).Message;
+
+        Assert.Contains(
+            "combatant column statblock is not a stat block snapshot or custom stats this build reads. Nothing was changed. A newer build of dnd-mcp " +
+            "may have written it: run that build again, which reads it; restoring a backup is not needed. If no newer build has used this file, " +
+            "the file is damaged; end the fight writing nothing back",
+            refused, StringComparison.Ordinal);
+        Assert.DoesNotContain("written by something other than this server", refused, StringComparison.Ordinal);
+
+        using var damaged = HeroInAFight();
+        damaged.F.Db.WriteBehindTheServer("UPDATE combatant SET statblock = 'garbage' WHERE name = 'Ogre'");
+        Assert.Contains("written by something other than this server", Assert.Throws<CampaignStoreUnavailableException>(() => damaged.Reader.State(damaged.Campaign)).Message,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Review R1.1 (recheck 1 of F-C7): custom stats whose fields a newer build may have changed (a list that became an
+    /// object, a CR stored as a number, the custom value itself of another type) are well-formed JSON objects too, and the
+    /// statblock column's CHECK keeps every stored value an object. They said "restore a backup", which throws away the
+    /// work done since; now they say what the snapshot shape says.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"custom":{"resist":{"future":"shape"}}}""", "custom's \"resist\" is not an array")]
+    [InlineData("""{"custom":{"cr":2}}""", "custom's \"cr\" is not text")]
+    [InlineData("""{"custom":{"cr":"2.5"}}""", "\"custom\".cr is not a Challenge Rating")]
+    [InlineData("""{"custom":{"immune":[5]}}""", "immune")]
+    [InlineData("""{"custom":"x"}""", "\"custom\" is not an object")]
+    public void Unreadable_ACustomStatsFieldOfTheWrongType_SaysANewerBuildMayHaveWrittenIt(string value, string problem)
+    {
+        using var w = HeroInAFight();
+        w.F.Db.WriteBehindTheServer($"UPDATE combatant SET statblock = '{value}' WHERE name = 'Ogre'");
+
+        var refused = Assert.Throws<CampaignStoreUnavailableException>(() => w.Reader.State(w.Campaign)).Message;
+
+        Assert.Contains(problem, refused, StringComparison.Ordinal);
+        Assert.Contains(
+            "Nothing was changed. A newer build of dnd-mcp may have written it: run that build again, which reads it; restoring a backup is not needed.",
+            refused, StringComparison.Ordinal);
+        Assert.DoesNotContain("written by something other than this server", refused, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Discard_AnUnreadablePlannedFight_EndsWithoutDiscardToo_AnEndedOnesRefusalOffersOnlyABackup()
     {
         using var w = CombatWorld.Dm();

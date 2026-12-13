@@ -86,6 +86,14 @@ public sealed record ResolvedBuild
     /// <summary>Plain-language notes for the result: edition mismatches, sugar that found nothing to apply to, ….</summary>
     public required IReadOnlyList<string> Notes { get; init; }
 
+    /// <summary>
+    /// The notes among <see cref="Notes"/> (first there) that say how the spec was read differently from what it said,
+    /// each starting <c>Read as: </c>: an extra_attack that named no attack in a build with one attack used it
+    /// (<see cref="BuildResolver"/>). The simulator lists them apart, first in its notes; the DPR tools show
+    /// <see cref="Notes"/>, which carries them.
+    /// </summary>
+    public IReadOnlyList<string> InputNotes { get; init; } = [];
+
     /// <summary>The active attack with this name (case is ignored), or null.</summary>
     public ResolvedAttack? FindAttack(string name) =>
         Attacks.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));

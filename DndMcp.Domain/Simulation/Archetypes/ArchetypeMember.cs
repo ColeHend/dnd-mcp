@@ -68,9 +68,11 @@ public sealed record ArchetypeMember
     public required IReadOnlyList<string> Assumptions { get; init; }
 
     /// <summary>
-    /// The class-specific part of <see cref="Assumptions"/> on one line — the routine and what is modelled or left out —
-    /// for a simulation report, which states the rules every archetype shares once (<see cref="ArchetypeCatalog.SharedRules"/>)
-    /// and shows HP and AC in its own table.
+    /// The class-specific part of <see cref="Assumptions"/> on one short line — the routine and what is left out — for a
+    /// simulation report, which states the rules every archetype shares once (<see cref="ArchetypeCatalog.SharedRules"/>)
+    /// and shows HP and AC in its own table. The notes that only explain the routine's mechanics (how many Second Winds,
+    /// Mage Armor before the day) stay in <see cref="Assumptions"/>: a four-member party's report had about 1,900
+    /// characters of these lines, and the room went to the header's caveats and starting state (contract Stage 1, 1.4, D13).
     /// </summary>
     public required string Summary { get; init; }
 }

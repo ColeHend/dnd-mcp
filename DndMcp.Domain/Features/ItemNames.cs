@@ -109,6 +109,12 @@ internal sealed class ItemNames
     /// <summary>One item named alone.</summary>
     public string One(ItemRef item) => Names([item])[0];
 
+    /// <summary>
+    /// Whether a merged build's item came from the baseline: its own resolution already said anything about it (a
+    /// <c>Read as:</c> line), which the merged build must not say again under another name (review F-S2).
+    /// </summary>
+    public bool FromBaseline(ItemRef item) => _origins is not null && !Origin(item).FromFeature;
+
     /// <summary>"A and B": items named together.</summary>
     public string Join(IEnumerable<ItemRef> items, string separator = " and ") => string.Join(separator, Names(items.ToList()));
 
