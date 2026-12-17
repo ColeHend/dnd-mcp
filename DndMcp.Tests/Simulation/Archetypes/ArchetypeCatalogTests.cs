@@ -36,84 +36,27 @@ public sealed class ArchetypeCatalogTests
         ["bard"] = (8, ["dex", "cha"], "back"),
     };
 
-    [Theory]
-    [MemberData(nameof(AllMembers))]
-    public void SlotFunded_EachModifiersUsesAreExactlyTheSlotsThatFundIt_AtEveryLevel(string name, string edition, int level)
-    {
-        // C03/U01: a fight resumed from the tracker turns the slots left into these modifiers' uses, so the metadata must be
-        // the archetype's own split of its class table (a slot never counted twice), level by level.
-        var resolved = ArchetypeTestKit.Resolve(name, edition, level);
-        var limited = resolved.SaveEffects.Select(e => (e.Source.Label, e.Resource))
-            .Concat(resolved.Riders.Select(r => (r.Source.Label, r.Resource)))
-            .Concat(resolved.Heals.Select(h => (h.Source.Label, h.Resource)))
-            .ToList();
-        var table = name == "paladin" ? SpellSlotTables.Half(level, edition) : SpellSlotTables.Full(level);
-        var counted = new HashSet<int>();
-
-        foreach (var use in ArchetypeCatalog.SlotFunded(name, edition))
-        {
-            var (_, resource) = limited.SingleOrDefault(l => l.Label == use.Modifier);
-            var slots = table.Select((count, i) => (Level: i + 1, Count: count)).Where(s => use.Funds(s.Level)).ToList();
-            if (resource is null)
-            {
-                continue; // not gained yet at this level
-            }
-
-            Assert.Equal(slots.Sum(s => s.Count) + use.ExtraUses, resource.Uses);
-            Assert.All(slots.Where(s => s.Count > 0), s => Assert.True(counted.Add(s.Level), $"{name} {edition} {level}: the {s.Level} slots fund two modifiers"));
-        }
-    }
-
-    [Theory]
-    [InlineData("cleric")]
-    [InlineData("druid")]
-    [InlineData("warlock")]
-    [InlineData("ranger")]
-    public void SlotCast_EverySpellCastOnceAFight_IsAModifierOrAttackOfTheArchetype_AtSomeLevel(string name)
-    {
-        // CR03: the tracker's loader marks these names unavailable when no slot of their level is left; a name that is no
-        // modifier or attack of the build would silently leave the spell cast.
-        foreach (var edition in new[] { "2014", "2024" })
-        {
-            foreach (var spell in ArchetypeCatalog.SlotCast(name, edition))
-            {
-                var levels = Enumerable.Range(1, 20).Select(level => ArchetypeTestKit.Resolve(name, edition, level))
-                    .Where(r => r.Attacks.Any(a => a.Name == spell.Name) || r.SaveEffects.Any(e => e.Source.Label == spell.Name) ||
-                                r.Riders.Any(x => x.Source.Label == spell.Name) || r.SetupCosts.Any(x => x.Source.Label == spell.Name));
-                Assert.True(levels.Any(), $"{name} {edition}: {spell.Name}");
-            }
-        }
-    }
-
     [Fact]
-    public void SlotCast_TheOnceAFightSpells_ByClassAndEdition_TheirMainSpellFirst()
+    public void SimProfileSpellNames_AreThe071Lists_Unchanged()
     {
-        // CR03: 2024's Hunter's Mark is Favored Enemy's free cast, so only the 2014 ranger needs a slot for it.
-        Assert.Equal([new SlotCastSpell("Spirit Guardians", 3), new SlotCastSpell("Spiritual Weapon", 2)], ArchetypeCatalog.SlotCast("cleric", "2024"));
-        Assert.Equal([new SlotCastSpell("Call Lightning", 3)], ArchetypeCatalog.SlotCast("Druid", "2014"));
-        Assert.Equal([new SlotCastSpell("Hex", 1)], ArchetypeCatalog.SlotCast("warlock", "2024"));
-        Assert.Equal([new SlotCastSpell("Hunter's Mark", 1)], ArchetypeCatalog.SlotCast("ranger", "2014"));
-        Assert.Empty(ArchetypeCatalog.SlotCast("ranger", "2024"));
-        Assert.Empty(ArchetypeCatalog.SlotCast("wizard", "2014"));
-        Assert.Empty(ArchetypeCatalog.SlotCast("artificer", "2014"));
-        Assert.Equal(["Call Lightning", "Hex", "Hunter's Mark", "Spirit Guardians", "Spiritual Weapon"], ArchetypeCatalog.SlotCastSpells("2014").Select(u => u.Name));
-        Assert.Equal(["Call Lightning", "Hex", "Spirit Guardians", "Spiritual Weapon"], ArchetypeCatalog.SlotCastSpells("2024").Select(u => u.Name));
-    }
-
-    [Fact]
-    public void SlotFunded_TheCastersAndThePaladin_ByName_SimProfileSpellsAreTheirUnion()
-    {
-        Assert.Equal([new SlotFundedUse("Fireball", 3, true)], ArchetypeCatalog.SlotFunded("Wizard", "2014"));
-        Assert.Equal([new SlotFundedUse("Divine Smite", 1, true, 1)], ArchetypeCatalog.SlotFunded("paladin", "2024"));
-        Assert.Equal([new SlotFundedUse("Divine Smite", 1, true)], ArchetypeCatalog.SlotFunded("paladin", "2014"));
-        Assert.Equal([new SlotFundedUse("Shatter", 2, true), new SlotFundedUse("Healing Word", 1, false)], ArchetypeCatalog.SlotFunded("bard", "2024"));
-        Assert.Empty(ArchetypeCatalog.SlotFunded("warlock", "2024"));
-        Assert.Empty(ArchetypeCatalog.SlotFunded("ranger", "2014"));
-        Assert.Empty(ArchetypeCatalog.SlotFunded("artificer", "2014"));
+        // Stage 2 (WIRE X2): the archetypes spend slot pools now, but a sheet's sim_profile build is a DSL build with no
+        // pools, and the tracker's loader reads its slots into the uses of a modifier named as one of these spells (C03/U01)
+        // or leaves out a spell named as one cast once a fight with no slot left (CR03). The lists stay exactly 0.7.1's.
         Assert.Equal(
-            ["Cure Wounds", "Divine Smite", "Fireball", "Healing Word", "Lightning Bolt", "Shatter"],
-            ArchetypeCatalog.SlotFundedSpells.Select(u => u.Modifier));
+            [
+                new SlotFundedUse("Cure Wounds", 1, false), new SlotFundedUse("Divine Smite", 1, true), new SlotFundedUse("Fireball", 3, true),
+                new SlotFundedUse("Healing Word", 1, false), new SlotFundedUse("Lightning Bolt", 3, true), new SlotFundedUse("Shatter", 2, true),
+            ],
+            ArchetypeCatalog.SlotFundedSpells);
         Assert.All(ArchetypeCatalog.SlotFundedSpells, u => Assert.Equal(0, u.ExtraUses));
+        Assert.Equal(
+            [new SlotCastSpell("Call Lightning", 3), new SlotCastSpell("Hex", 1), new SlotCastSpell("Hunter's Mark", 1), new SlotCastSpell("Spirit Guardians", 3), new SlotCastSpell("Spiritual Weapon", 2)],
+            ArchetypeCatalog.SlotCastSpells("2014"));
+        // 2024's Hunter's Mark is Favored Enemy's free cast, so only the 2014 one needed a slot.
+        Assert.Equal(
+            [new SlotCastSpell("Call Lightning", 3), new SlotCastSpell("Hex", 1), new SlotCastSpell("Spirit Guardians", 3), new SlotCastSpell("Spiritual Weapon", 2)],
+            ArchetypeCatalog.SlotCastSpells("2024"));
+        Assert.Equal(ArchetypeCatalog.SlotCastSpells("2024"), ArchetypeCatalog.SlotCastSpells(null));
     }
 
     [Fact]
@@ -382,12 +325,23 @@ public sealed class ArchetypeCatalogTests
     {
         var ex = Assert.Throws<DndInputException>(() => ArchetypeCatalog.Build(name, 5));
 
-        // Review pins.10 and ux.9: no possessive ("College of Swords's"), and the +1 weapon is plainly what it keeps.
+        // Review pins.10 and ux.9: no possessive ("College of Swords's"), and the +1 weapon is plainly what it keeps. Stage 3 (A7):
+        // the fix is "features" on the archetype, not a build; the Circle of the Moon (its forms cannot be modelled) has its own text.
+        if (subclass == "Circle of the Moon")
+        {
+            Assert.Equal(
+                $"archetype \"{name}\" names a druid subclass (Circle of the Moon), and archetypes are subclass-free: \"archetype\": \"druid\" plays a plain druid " +
+                "with base Wild Shape (Wolf, Ape, then Giant Spider or Brown Bear); Circle of the Moon's forms cannot be modelled, and features apply only out of beast form. " +
+                "Run the plain druid and say so.",
+                ex.Message);
+            return;
+        }
+
         Assert.Equal(
             $"archetype \"{name}\" names a {archetype} subclass ({subclass}), and archetypes are subclass-free: \"archetype\": \"{archetype}\" plays a " +
             $"plain {archetype}, leaving out the {subclass} features, feats, species traits and magic items (it gets only a +1 weapon, from level 11). To include those " +
-            $"features, give a build instead (as balance_dpr takes it, with hp and ac): the {archetype}'s attacks plus a modifier for each feature, and " +
-            "say which you modelled.",
+            $"features, keep \"archetype\": \"{archetype}\" and add \"features\": [{{\"name\": \"{subclass}\", \"attacks\": [...], \"modifiers\": [...]}}] " +
+            "(each as balance_compare's feature; the archetype keeps its ability score increases), and say which you modelled.",
             ex.Message);
     }
 
@@ -484,8 +438,16 @@ public sealed class ArchetypeCatalogTests
     [InlineData("wizard")]
     [InlineData("sorcerer")]
     [InlineData("bard")]
-    public void Assumptions_FullCasters_SayThatUpcastingIsNotModelled(string name)
+    public void Assumptions_FullCasters_SayTheyUpcast_AndTheSharedRulesSayHowSlotsAreSpent(string name)
     {
-        Assert.Contains(ArchetypeCatalog.Build(name, 17).Assumptions, a => a.Contains("no upcasting", StringComparison.Ordinal));
+        // Stage 2 (S2-D2, WIRE X3): casters start with a full day's slots and upcast when that pays; the shared rules say it
+        // once for every caster, each routine names its slot spells.
+        Assert.Contains(ArchetypeCatalog.Build(name, 17).Assumptions, a => a.Contains("slot spells", StringComparison.Ordinal) &&
+                                                                          a.Contains("upcast when it pays", StringComparison.Ordinal));
+        Assert.DoesNotContain(ArchetypeCatalog.Build(name, 17).Assumptions, a => a.Contains("no upcasting", StringComparison.Ordinal));
+        Assert.EndsWith(
+            "casters start with a full day's slots and cast the best-value spell each turn (upcast when that pays); casters with Shield or a heal keep one lowest slot for it.",
+            ArchetypeCatalog.SharedRules, StringComparison.Ordinal);
+        Assert.Contains("(but a +1 weapon from 11)", ArchetypeCatalog.SharedRules, StringComparison.Ordinal);
     }
 }

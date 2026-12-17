@@ -43,8 +43,12 @@ public static class PartyArchetypes
     /// The archetype is not one of <see cref="Names"/> (the message lists them), the level is outside 1–20, or the edition is
     /// unknown — all in one message, without an item prefix (the simulator adds "party item 2 (…): ").
     /// </exception>
-    public static CombatantSpec Expand(string archetype, int level, string? edition) =>
-        ToCombatant(ArchetypeCatalog.Build(archetype, level, edition));
+    /// <param name="magicWeapons">
+    /// The fight's <c>magic_weapons</c> value, canonical (<see cref="SimulationValues.MagicWeapons"/>), for a party entry only;
+    /// null or "by_level" keeps the archetype's +1 weapon from level 11 (<see cref="MagicWeapons.Apply"/>).
+    /// </param>
+    public static CombatantSpec Expand(string archetype, int level, string? edition, string? magicWeapons = null) =>
+        ToCombatant(MagicWeapons.Apply(ArchetypeCatalog.Build(archetype, level, edition), magicWeapons));
 
     /// <summary>
     /// The catalogue's name for an archetype as given (" WIZARD " → "wizard"), as <see cref="Expand"/> matches it, or null
@@ -57,7 +61,11 @@ public static class PartyArchetypes
     /// then each distinct (archetype, level, edition)'s <see cref="ArchetypeMember.Summary"/>. Empty when there are none.
     /// </summary>
     /// <param name="members">Each archetype entry as it was simulated: its name (as given), level and edition.</param>
-    public static IReadOnlyList<string> ReportAssumptions(IEnumerable<(string Archetype, int Level, string Edition)> members)
+    /// <param name="magicWeapons">
+    /// The party's canonical <c>magic_weapons</c> value when a party entry is an archetype, else null: it words the shared
+    /// rules line's weapon (<see cref="MagicWeapons.SharedRules"/>). The members' summaries do not name the weapon.
+    /// </param>
+    public static IReadOnlyList<string> ReportAssumptions(IEnumerable<(string Archetype, int Level, string Edition)> members, string? magicWeapons = null)
     {
         var lines = new List<string>();
         var seen = new HashSet<(string, int, string)>();
@@ -71,7 +79,7 @@ public static class PartyArchetypes
             lines.Add(ArchetypeCatalog.Build(name, level, edition).Summary);
         }
 
-        return lines.Count == 0 ? [] : [ArchetypeCatalog.SharedRules, .. lines];
+        return lines.Count == 0 ? [] : [MagicWeapons.SharedRules(magicWeapons), .. lines];
     }
 
     /// <summary>The member as the simulator's input: what copies across, and saves only where they are not modifier + PB.</summary>

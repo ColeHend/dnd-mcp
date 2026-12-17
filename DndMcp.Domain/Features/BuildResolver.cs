@@ -139,7 +139,7 @@ public static class BuildResolver
         BuildSpec spec, IReadOnlyList<int>? levels, string subject, BuildUse use, ItemNames names)
     {
         ArgumentNullException.ThrowIfNull(spec);
-        var compiled = CompileStructure(spec, subject, names);
+        var compiled = CompileStructure(spec, subject, names, use);
         var evaluated = levels is { Count: > 0 } ? levels : [compiled.Level];
         var outside = evaluated.Where(l => l is < DslLimits.MinLevel or > DslLimits.MaxLevel).Distinct().ToList();
         if (outside.Count > 0)
@@ -155,9 +155,18 @@ public static class BuildResolver
         return (compiled, evaluated);
     }
 
-    private static CompiledBuild CompileStructure(BuildSpec spec, string subject, ItemNames names)
+    // The refusal for a build with no attack, in a simulation: the likelier meaning is a stone (X3), which is no creature.
+    private static readonly string ObjectAdvice = "; " + Simulation.CustomStatBlocks.ObjectClause("entry") + ".";
+
+    private static CompiledBuild CompileStructure(BuildSpec spec, string subject, ItemNames names, BuildUse use = BuildUse.Dpr)
     {
-        DslProblems.ThrowIfAny(DslProblems.Messages(BuildSpecValidator.Instance.Validate(names.Attach(spec))), subject);
+        var problems = DslProblems.Messages(BuildSpecValidator.Instance.Validate(names.Attach(spec)));
+        if (use == BuildUse.Simulation)
+        {
+            problems = [.. problems.Select(m => m.StartsWith("a build needs at least one attack", StringComparison.Ordinal) && m.EndsWith('.') ? m[..^1] + ObjectAdvice : m)];
+        }
+
+        DslProblems.ThrowIfAny(problems, subject);
         return CompiledBuild.Compile(BuildPresets.Expand(spec));
     }
 

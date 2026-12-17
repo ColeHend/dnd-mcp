@@ -872,9 +872,15 @@ public sealed class CampaignDefaultsToolTests
         var server = await StartAsync(null);
         try
         {
-            var description = (await server.Client.ListToolsAsync()).Single(t => t.Name == tool).Description!;
+            var listed = (await server.Client.ListToolsAsync()).Single(t => t.Name == tool);
+            var description = listed.Description!;
 
-            Assert.Contains("campaign's", description, StringComparison.Ordinal);
+            // balance_simulate's description dropped its edition default to make room for antimagic (Stage 2 lane ANTI,
+            // contract A1.3: "the parameter's own description keeps the default"), so its edition parameter names the campaign.
+            var naming = tool == "balance_simulate"
+                ? listed.JsonSchema.GetProperty("properties").GetProperty("edition").GetProperty("description").GetString()!
+                : description;
+            Assert.Contains("campaign's", naming, StringComparison.Ordinal);
             Assert.DoesNotContain("\"2024\" (default)", description, StringComparison.Ordinal);
             Assert.DoesNotContain("\"2024\" default", description, StringComparison.Ordinal);
             Assert.InRange(description.Length, 1, 2_048);
@@ -924,7 +930,7 @@ public sealed class CampaignDefaultsToolTests
             var entry = schema.GetProperty("properties").GetProperty("party").GetProperty("items");
 
             Assert.Equal(
-                ["ac", "archetype", "build", "character", "count", "current_hp", "death_saves", "edition", "hp", "initiative_bonus", "level", "monster",
+                ["ac", "archetype", "build", "character", "count", "current_hp", "death_saves", "edition", "features", "hp", "initiative_bonus", "level", "monster",
                  "name", "position", "save_proficiencies", "saves", "temp_hp", "uses_left"],
                 entry.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
             Assert.False(entry.TryGetProperty("required", out _), "An entry field became required.");

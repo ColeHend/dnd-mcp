@@ -60,7 +60,7 @@ internal sealed partial class Fight
     {
         foreach (var c in _c)
         {
-            if (c.Side == side && c.Up && c.T.Front)
+            if (c.Side == side && c.Up && c.Front)
             {
                 return true;
             }
@@ -71,7 +71,7 @@ internal sealed partial class Fight
 
     /// <summary>A melee attack reaches the front line, or anyone when the front line is down, or anyone for a flier.</summary>
     internal bool Reachable(Creature attacker, Creature target, bool melee) =>
-        !melee || attacker.T.Flies || target.T.Front || !StandingFrontLine(target.Side);
+        !melee || attacker.T.Flies || target.Front || !StandingFrontLine(target.Side);
 
     private void FillCandidates(Creature attacker, bool melee)
     {
@@ -82,13 +82,13 @@ internal sealed partial class Fight
             if (Attackable(attacker, c))
             {
                 _candidates.Add(c);
-                frontStanding |= c.Up && c.T.Front;
+                frontStanding |= c.Up && c.Front;
             }
         }
 
         if (melee && !attacker.T.Flies && frontStanding)
         {
-            _candidates.RemoveAll(c => !c.T.Front);
+            _candidates.RemoveAll(c => !c.Front);
         }
 
         if (_candidates.Count == 0)
@@ -107,8 +107,10 @@ internal sealed partial class Fight
     /// <summary>
     /// One target for an attack or a single-target effect, by the side's policy; an outright kill
     /// (<paramref name="killAtOrBelowHp"/>) at a creature it kills when there is one (<see cref="KillableAmong"/>).
+    /// With <paramref name="magical"/> (a spell or magical effect in a fight with fields), a creature inside a full field is
+    /// left out while another candidate remains (<see cref="DropFullyCovered"/>).
     /// </summary>
-    internal Creature? PickTarget(Creature attacker, bool melee, int? killAtOrBelowHp = null)
+    internal Creature? PickTarget(Creature attacker, bool melee, int? killAtOrBelowHp = null, bool magical = false)
     {
         if (_setup.Dummy)
         {
@@ -116,7 +118,19 @@ internal sealed partial class Fight
         }
 
         FillCandidates(attacker, melee);
-        return _candidates.Count == 0 ? null : Choose(KillableAmong(killAtOrBelowHp) ? _killable : _candidates, _setup.Targeting(attacker.Side));
+        if (magical)
+        {
+            DropFullyCovered(attacker, keepOne: true); // Stage 2 hook (ANTI): a spell aims where it can work
+        }
+
+        DropShielded(); // Stage 3 hook (FEAT-E): a ray or dart aims away from a creature it cannot affect
+
+        if (_fields is not null)
+        {
+            PreferConcentrating(attacker); // Stage 2 hook (ANTI): hits_end_concentration aims at a concentrating enemy
+        }
+
+        return _candidates.Count == 0 ? null : Choose(KillableAmong(killAtOrBelowHp) ? _killable : _candidates, _setup.Targeting(attacker));
     }
 
     /// <summary>
@@ -223,7 +237,8 @@ internal sealed partial class Fight
     /// the caster chooses its targets, and one that shook the effect off is a wasted choice. For the same reason an
     /// outright kill (<paramref name="killAtOrBelowHp"/>) takes the creatures it kills first (<see cref="KillableAmong"/>).
     /// </summary>
-    private void PickDistinct(Creature attacker, int count, List<Creature> into, int immunity = -1, int? killAtOrBelowHp = null)
+    /// <param name="magical">A spell or magical effect: creatures inside a full field are left out (<see cref="DropFullyCovered"/>).</param>
+    private void PickDistinct(Creature attacker, int count, List<Creature> into, int immunity = -1, int? killAtOrBelowHp = null, bool magical = false)
     {
         into.Clear();
         if (_setup.Dummy)
@@ -238,9 +253,14 @@ internal sealed partial class Fight
 
         FillCandidates(attacker, false);
         DropImmune(attacker, immunity);
+        if (magical)
+        {
+            DropFullyCovered(attacker, keepOne: false); // Stage 2 hook (ANTI): a spell never picks a creature in a full field
+        }
+
         while (into.Count < count && _candidates.Count > 0)
         {
-            var pick = Choose(KillableAmong(killAtOrBelowHp) ? _killable : _candidates, _setup.Targeting(attacker.Side));
+            var pick = Choose(KillableAmong(killAtOrBelowHp) ? _killable : _candidates, _setup.Targeting(attacker));
             into.Add(pick);
             _candidates.Remove(pick);
         }
@@ -300,7 +320,7 @@ internal sealed partial class Fight
         {
             if (c.Side != attacker.Side && (down ? c.Down && !c.Dead : c.Up))
             {
-                (c.T.Front ? _front : _back).Add(c);
+                (c.Front ? _front : _back).Add(c);
             }
         }
 
@@ -338,14 +358,14 @@ internal sealed partial class Fight
     /// </summary>
     private bool AllyEngaged(Creature attacker, Creature target)
     {
-        if (!target.T.Front)
+        if (!target.Front)
         {
             return false;
         }
 
         foreach (var c in _c)
         {
-            if (c != attacker && c.Side == attacker.Side && c.Up && !c.Incapacitated && c.T.Front)
+            if (c != attacker && c.Side == attacker.Side && c.Up && !c.Incapacitated && c.Front)
             {
                 return true;
             }
@@ -368,7 +388,7 @@ internal sealed partial class Fight
             return 0;
         }
 
-        var f = Qualifier.Applies(t.Resist[type], magical, silvered, adamantine) || target.Has(Cond.Petrified) ? 0.5 : 1;
+        var f = Qualifier.Applies(ResistOf(target, type), magical, silvered, adamantine) || target.Has(Cond.Petrified) ? 0.5 : 1; // Stage 2 hook (MARTIAL): Rage-gated resistance
         return Qualifier.Applies(t.Vulnerable[type], magical, silvered, adamantine) ? f * 2 : f;
     }
 

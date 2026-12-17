@@ -4,8 +4,11 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Encodings.Web;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
+using DndMcp.Domain.Simulation;
 using Microsoft.Extensions.AI;
 using ModelContextProtocol;
 
@@ -56,6 +59,13 @@ namespace DndMcp.Hosting;
 /// refuses null as its typed form did ("should be array but was null"), since an untyped parameter's schema allows null;
 /// and the accepted-parameters list names the word beside the type (<c>party (array of integer or "campaign",
 /// required)</c>), the only place a model that sent another word learns it.
+/// </para>
+/// <para>
+/// A parameter with <see cref="CheckedFieldAttribute"/>s (<c>balance_simulate</c>'s <c>party</c>, and <c>enemies</c> through
+/// its <see cref="SameShapeAsAttribute"/>) is checked, suggested for and repaired against a copy of its published schema with
+/// those item fields' schemas put in (<see cref="Spliced"/>); the published schema never changes. Three refusals carry the fix
+/// and fire only on their paths (<see cref="WrongTypeProblem"/>): a feature given by name, a stat block where <c>monster</c>
+/// takes a name, and a wrong type inside <c>custom_monsters</c> (with the field's example, <see cref="ShapeExamples"/>).
 /// </para>
 /// </summary>
 internal static partial class ToolArgumentGuard
@@ -128,7 +138,7 @@ internal static partial class ToolArgumentGuard
                     properties.TryGetProperty(shapeOf, out var shapeSchema) &&
                     parameterTypes?.GetValueOrDefault(shapeOf) is { } shapeType)
                 {
-                    problems.AddRange(SameShapeProblems(name, value, shapeSchema, shapeType));
+                    problems.AddRange(SameShapeProblems(name, value, Spliced(method, shapeOf, shapeSchema), shapeType, CheckedFieldsOf(method, shapeOf)));
                     continue;
                 }
 
@@ -136,13 +146,28 @@ internal static partial class ToolArgumentGuard
                 {
                     if (!checkedAttribute.IsLiteral(value))
                     {
-                        problems.AddRange(value.ValueKind == JsonValueKind.Null && IsRequired(inputSchema, name)
-                            ? [$"argument '{name}' should be {string.Join(" or ", AllowedTypes(SchemaOf(checkedAttribute.Type)).Where(t => t != "null"))} but was null"]
-                            : SameShapeProblems(name, value, SchemaOf(checkedAttribute.Type), checkedAttribute.Type));
+                        if (value.ValueKind == JsonValueKind.Null && IsRequired(inputSchema, name))
+                        {
+                            problems.Add($"argument '{name}' should be {string.Join(" or ", AllowedTypes(SchemaOf(checkedAttribute.Type)).Where(t => t != "null"))} but was null");
+                        }
+                        else
+                        {
+                            var shape = SameShapeProblems(name, value, SchemaOf(checkedAttribute.Type), checkedAttribute.Type).ToList();
+                            problems.AddRange(shape);
+                            if (shape.Count > 0 && name == "antimagic")
+                            {
+                                problems.AddRange(AntimagicClashes(value));
+                            }
+                        }
                     }
 
                     continue;
                 }
+
+                // A parameter with [CheckedField] is checked against its published schema with those fields' schemas put
+                // in (Spliced); any other parameter's schema is returned as it is.
+                var checkedFields = CheckedFieldsOf(method, name);
+                property = Spliced(method, name, property);
 
                 var allowed = AllowedTypes(property);
                 if (allowed.Count > 0 && !allowed.Any(type => Matches(type, value)))
@@ -157,10 +182,10 @@ internal static partial class ToolArgumentGuard
                     var itemProblems = ItemProblems(name, property, value).ToList();
                     if (itemProblems.Count == 0)
                     {
-                        itemProblems = Capped(name, ItemValueProblems(name, property, value, ElementType(clrType)));
+                        itemProblems = Capped(name, ItemValueProblems(name, property, value, ElementType(clrType), checkedFields));
                     }
 
-                    problems.AddRange(itemProblems.Count > 0 ? itemProblems : BindingProblems(name, value, clrType));
+                    problems.AddRange(itemProblems.Count > 0 ? itemProblems : BindingProblems(name, value, clrType).Concat(CheckedFieldBindingProblems(name, value, checkedFields)));
                     continue;
                 }
 
@@ -300,7 +325,8 @@ internal static partial class ToolArgumentGuard
     /// the element's CLR range (<c>party: [5, 99999999999]</c>), and every field problem of an object item ("argument
     /// 'monsters' item 2 field 'count' should be integer but was the string \"three\""), in item order.
     /// </summary>
-    private static IEnumerable<string> ItemValueProblems(string name, JsonElement property, JsonElement array, Type? itemType)
+    private static IEnumerable<string> ItemValueProblems(
+        string name, JsonElement property, JsonElement array, Type? itemType, IReadOnlyList<CheckedFieldAttribute>? checkedFields = null)
     {
         if (!property.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Object)
         {
@@ -311,11 +337,82 @@ internal static partial class ToolArgumentGuard
         foreach (var item in array.EnumerateArray())
         {
             position++;
-            foreach (var problem in ValueProblems($"argument '{name}' item {position.ToString(CultureInfo.InvariantCulture)}", items, item, itemType))
+            foreach (var problem in ValueProblems($"argument '{name}' item {position.ToString(CultureInfo.InvariantCulture)}{BlockName(name, item)}", items, item, itemType, checkedFields))
             {
                 yield return problem;
             }
         }
+    }
+
+    /// <summary>
+    /// " (Stone Bearer)" after a <c>custom_monsters</c> item's number when the block has a string name (Stage 3 fix round, X4): a
+    /// refusal that said only "item 1" was answered by editing the item at that position of another list. The domain's own
+    /// refusals already name the block.
+    /// </summary>
+    private static string BlockName(string argument, JsonElement item) =>
+        argument == "custom_monsters" && item.ValueKind == JsonValueKind.Object &&
+        item.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(n.GetString())
+            ? $" ({Truncate(n.GetString())})"
+            : string.Empty;
+
+    // An object and covers on one field (FX5): the domain's refusal, told with the argument layer's, so one answer has both.
+    private static IEnumerable<string> AntimagicClashes(JsonElement antimagic)
+    {
+        if (antimagic.ValueKind != JsonValueKind.Object || !antimagic.TryGetProperty("fields", out var fields) || fields.ValueKind != JsonValueKind.Array)
+        {
+            yield break;
+        }
+
+        var position = 0;
+        foreach (var field in fields.EnumerateArray())
+        {
+            position++;
+            if (field.ValueKind == JsonValueKind.Object && field.TryGetProperty("object", out var obj) && obj.ValueKind == JsonValueKind.Object &&
+                field.TryGetProperty("covers", out var covers) && covers.ValueKind == JsonValueKind.String &&
+                !field.TryGetProperty("carried_by", out _))
+            {
+                yield return $"antimagic fields item {position.ToString(CultureInfo.InvariantCulture)}: object cannot go with covers; a covers field has no object " +
+                             "(give carried_by with object, or object alone)";
+            }
+        }
+    }
+
+    /// <summary>The pointer's example name prints as written (an apostrophe or an accented letter is not escaped); quotes still are.</summary>
+    private static readonly JsonSerializerOptions PointerJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private static readonly string[] TargetingPolicies = ["focus_fire", "spread", "threat", "healer_first", "break_concentration"];
+
+    /// <summary>
+    /// The hint for a per-entry targeting field in a <c>party</c> or <c>enemies</c> item (Stage 3 item 3.5): targeting is
+    /// per side or per name in <c>policies</c>, so the item's own <c>targeting</c> gets the shape that works, with the key
+    /// the map would match (the item's name, else its monster, character or archetype read as a label). Null for any
+    /// other field or label.
+    /// </summary>
+    private static string? TargetingPointer(string label, string field, JsonElement item)
+    {
+        var inItem = (label.StartsWith("argument 'party' item ", StringComparison.Ordinal) || label.StartsWith("argument 'enemies' item ", StringComparison.Ordinal)) &&
+                     !label.Contains(" field ", StringComparison.Ordinal);
+        if (!inItem || field is not ("targeting" or "target" or "targets" or "policy" or "policies"))
+        {
+            return null;
+        }
+
+        string? Text(string name) => item.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()) ? v.GetString()!.Trim() : null;
+        static string Words(string slug)
+        {
+            var last = slug.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? slug;
+            return string.Join(' ', last.Split(['-', '_', ' '], StringSplitOptions.RemoveEmptyEntries).Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
+        }
+
+        var key = Text("name")
+            ?? (Text("monster") is { } monster ? Words(monster) : null)
+            ?? (Text("character") is { } character ? Words(character) : null)
+            ?? (Text("archetype") is { } archetype ? char.ToUpperInvariant((PartyArchetypes.Canonical(archetype) ?? archetype)[0]) + (PartyArchetypes.Canonical(archetype) ?? archetype)[1..] : null)
+            ?? "Goblin";
+        var given = item.GetProperty(field);
+        var policy = given.ValueKind == JsonValueKind.String && TargetingPolicies.Contains(given.GetString()) ? given.GetString() : "focus_fire";
+        return $"{label} has unknown field '{Truncate(field)}' (per-creature targeting goes in policies: " +
+               $"{{\"creatures\": {{{JsonSerializer.Serialize(Truncate(key), PointerJson)}: \"{policy}\"}}}})";
     }
 
     /// <summary>
@@ -324,7 +421,8 @@ internal static partial class ToolArgumentGuard
     /// "or null" in the message), integers outside the CLR property's range, and the same again inside nested objects
     /// and arrays. <paramref name="clrType"/> supplies the ranges; null skips only that check.
     /// </summary>
-    private static IEnumerable<string> FieldProblems(string label, JsonElement schema, JsonElement value, Type? clrType)
+    private static IEnumerable<string> FieldProblems(
+        string label, JsonElement schema, JsonElement value, Type? clrType, IReadOnlyList<CheckedFieldAttribute>? checkedFields = null)
     {
         if (!schema.TryGetProperty("properties", out var properties) || properties.ValueKind != JsonValueKind.Object)
         {
@@ -347,7 +445,7 @@ internal static partial class ToolArgumentGuard
             yield break;
         }
 
-        var fieldTypes = JsonPropertyTypes(clrType);
+        var fieldTypes = WithCheckedTypes(JsonPropertyTypes(clrType), checkedFields);
         var known = properties.EnumerateObject().Select(p => p.Name).ToList();
         var present = value.EnumerateObject().Select(p => p.Name).ToList();
 
@@ -363,14 +461,22 @@ internal static partial class ToolArgumentGuard
                 // A suggestion alone when there is one (simulator plan 1.5): with the whole list beside it, a small model
                 // weighed every field again rather than taking the one named. The fields with none share one list, at the
                 // first of them: a list per field printed the same 40 names again for each (ux.10).
-                if (hints[field] is { } hint)
+                if (TargetingPointer(label, field, value) is { } pointer)
+                {
+                    yield return pointer;
+                }
+                else if (field is "side" or "burst" && PartyEntryLabel().IsMatch(label))
+                {
+                    yield return $"{label} has unknown field '{field}'; {CustomStatBlocks.ObjectClause("entry")}";
+                }
+                else if (hints[field] is { } hint)
                 {
                     yield return $"{label} has unknown field '{Truncate(field)}' {hint}";
                 }
                 else if (!listed)
                 {
                     listed = true;
-                    var unlisted = hints.Where(h => h.Value is null).Select(h => $"'{Truncate(h.Key)}'").ToList();
+                    var unlisted = hints.Where(h => h.Value is null && TargetingPointer(label, h.Key, value) is null).Select(h => $"'{Truncate(h.Key)}'").ToList();
                     yield return $"{label} has unknown field{(unlisted.Count == 1 ? string.Empty : "s")} {string.Join(", ", unlisted)} (fields: {string.Join(", ", known)})";
                 }
 
@@ -395,12 +501,20 @@ internal static partial class ToolArgumentGuard
         }
     }
 
-    private static IEnumerable<string> ValueProblems(string label, JsonElement schema, JsonElement value, Type? clrType)
+    private static IEnumerable<string> ValueProblems(
+        string label, JsonElement schema, JsonElement value, Type? clrType, IReadOnlyList<CheckedFieldAttribute>? checkedFields = null)
     {
+        // A boolean schema (true: any value) is what the generator gives an object? member with no description, e.g.
+        // CustomStatBlockSpec.Cr; there is nothing to check here (the converter checks it).
+        if (schema.ValueKind != JsonValueKind.Object)
+        {
+            yield break;
+        }
+
         var allowed = AllowedTypes(schema);
         if (allowed.Count > 0 && !allowed.Any(type => Matches(type, value)))
         {
-            yield return $"{label} should be {string.Join(" or ", allowed.Where(t => t != "null").DefaultIfEmpty("null"))} but was {Describe(value)}";
+            yield return WrongTypeProblem(label, allowed, value);
             yield break;
         }
 
@@ -414,7 +528,7 @@ internal static partial class ToolArgumentGuard
 
         if (value.ValueKind == JsonValueKind.Object)
         {
-            foreach (var problem in FieldProblems(label, schema, value, clrType))
+            foreach (var problem in FieldProblems(label, schema, value, clrType, checkedFields))
             {
                 yield return problem;
             }
@@ -439,7 +553,8 @@ internal static partial class ToolArgumentGuard
     /// other parameter is an array (<c>balance_simulate</c>'s <c>enemies</c>, shaped like <c>party</c>) — an array whose
     /// items pass that parameter's item schema and which binds as its CLR type, item problems counted as for a typed array.
     /// </summary>
-    private static IEnumerable<string> SameShapeProblems(string name, JsonElement value, JsonElement shapeSchema, Type shapeType)
+    private static IEnumerable<string> SameShapeProblems(
+        string name, JsonElement value, JsonElement shapeSchema, Type shapeType, IReadOnlyList<CheckedFieldAttribute>? checkedFields = null)
     {
         if (value.ValueKind == JsonValueKind.Null)
         {
@@ -456,10 +571,10 @@ internal static partial class ToolArgumentGuard
             var itemProblems = ItemProblems(name, shapeSchema, value).ToList();
             if (itemProblems.Count == 0)
             {
-                itemProblems = Capped(name, ItemValueProblems(name, shapeSchema, value, ElementType(shapeType)));
+                itemProblems = Capped(name, ItemValueProblems(name, shapeSchema, value, ElementType(shapeType), checkedFields));
             }
 
-            return itemProblems.Count > 0 ? itemProblems : BindingProblems(name, value, shapeType).ToList();
+            return itemProblems.Count > 0 ? itemProblems : [.. BindingProblems(name, value, shapeType), .. CheckedFieldBindingProblems(name, value, checkedFields)];
         }
 
         if (value.ValueKind != JsonValueKind.Object)
@@ -581,7 +696,7 @@ internal static partial class ToolArgumentGuard
 
     private static List<string> AllowedTypes(JsonElement property)
     {
-        if (!property.TryGetProperty("type", out var type))
+        if (property.ValueKind != JsonValueKind.Object || !property.TryGetProperty("type", out var type))
         {
             return [];
         }
@@ -735,6 +850,179 @@ internal static partial class ToolArgumentGuard
         }
 
         return attributes;
+    }
+
+    /// <summary>
+    /// The parameter's <see cref="CheckedFieldAttribute"/>s, by its schema name; null when it has none (or the method is
+    /// unknown), which is every parameter of every tool but <c>balance_simulate</c>'s <c>party</c>.
+    /// </summary>
+    private static IReadOnlyList<CheckedFieldAttribute>? CheckedFieldsOf(MethodInfo? method, string schemaName)
+    {
+        foreach (var parameter in method?.GetParameters() ?? [])
+        {
+            if (SchemaName(parameter) == schemaName)
+            {
+                var fields = parameter.GetCustomAttributes<CheckedFieldAttribute>().ToList();
+                return fields.Count == 0 ? null : fields;
+            }
+        }
+
+        return null;
+    }
+
+    private static readonly ConcurrentDictionary<(MethodInfo Method, string Parameter), JsonElement> SplicedSchemas = new();
+
+    /// <summary>
+    /// The schema the guard checks a parameter with: <paramref name="published"/> itself, unless the parameter has
+    /// <see cref="CheckedFieldAttribute"/>s. Then a copy whose item schema has each named field's schema replaced by the
+    /// schema of the type it binds as (made as <see cref="SchemaOf"/> makes it), so a field published untyped is checked,
+    /// suggested for and repaired as a typed one would be. A type that takes <c>null</c> is not given it by the generator,
+    /// and the field was published as "any" before, so a null is allowed here as it was. The published schema is never
+    /// changed. Cached per tool method and parameter.
+    /// </summary>
+    private static JsonElement Spliced(MethodInfo? method, string schemaName, JsonElement published)
+    {
+        if (method is null || CheckedFieldsOf(method, schemaName) is not { } fields)
+        {
+            return published;
+        }
+
+        return SplicedSchemas.GetOrAdd((method, schemaName), _ =>
+        {
+            if (JsonNode.Parse(published.GetRawText()) is not JsonObject root || root["items"] is not JsonObject items ||
+                items["properties"] is not JsonObject itemProperties)
+            {
+                return published;
+            }
+
+            foreach (var field in fields)
+            {
+                if (JsonNode.Parse(SchemaOf(field.Type).GetRawText()) is JsonObject fieldSchema)
+                {
+                    if (fieldSchema["type"] is JsonValue { } kind && kind.GetValueKind() == JsonValueKind.String)
+                    {
+                        fieldSchema["type"] = new JsonArray(JsonValue.Create(kind.GetValue<string>()), JsonValue.Create("null"));
+                    }
+
+                    itemProperties[field.Field] = fieldSchema;
+                }
+            }
+
+            return JsonSerializer.SerializeToElement(root);
+        });
+    }
+
+    /// <summary>The property types of an item with the checked fields' types in place of the published ones (object).</summary>
+    private static Dictionary<string, Type>? WithCheckedTypes(Dictionary<string, Type>? types, IReadOnlyList<CheckedFieldAttribute>? checkedFields)
+    {
+        if (checkedFields is null)
+        {
+            return types;
+        }
+
+        types ??= new Dictionary<string, Type>(StringComparer.Ordinal);
+        foreach (var field in checkedFields)
+        {
+            types[field.Field] = field.Type;
+        }
+
+        return types;
+    }
+
+    /// <summary>
+    /// The backstop for each checked field of each item (<see cref="BindingProblems"/> reads the item as its CLR type, where
+    /// the field is untyped and so cannot fail): the field's value deserialized as the type it names, a failure reported
+    /// by its path ("argument 'party' item 1 field 'features' item 2 field 'name' could not be read as the tool expects").
+    /// </summary>
+    private static IEnumerable<string> CheckedFieldBindingProblems(string name, JsonElement array, IReadOnlyList<CheckedFieldAttribute>? checkedFields)
+    {
+        if (checkedFields is null || array.ValueKind != JsonValueKind.Array)
+        {
+            yield break;
+        }
+
+        var position = 0;
+        foreach (var item in array.EnumerateArray())
+        {
+            position++;
+            foreach (var field in checkedFields)
+            {
+                if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty(field.Field, out var value) || value.ValueKind == JsonValueKind.Null)
+                {
+                    continue;
+                }
+
+                string? problem = null;
+                try
+                {
+                    JsonSerializer.Deserialize(value, field.Type, McpJson.Options);
+                }
+                catch (JsonException ex)
+                {
+                    problem = $"argument '{name}' item {position.ToString(CultureInfo.InvariantCulture)} field '{field.Field}'{PathText(ex.Path)} could not be read as the tool expects";
+                }
+
+                if (problem is not null)
+                {
+                    yield return problem;
+                }
+            }
+        }
+    }
+
+    [GeneratedRegex(@"^argument '(?:party|enemies)' item \d+ field 'features'(?: item \d+)?$")]
+    private static partial Regex FeatureItemLabel();
+
+    [GeneratedRegex(@"^argument '(?:party|enemies)' item \d+$")]
+    private static partial Regex PartyEntryLabel();
+
+    [GeneratedRegex(@"^argument '(?:party|enemies)' item \d+ field 'monster'$")]
+    private static partial Regex MonsterFieldLabel();
+
+    [GeneratedRegex(@"field '([^']*)'(?: item \d+)*$")]
+    private static partial Regex LastFieldOfLabel();
+
+    /// <summary>
+    /// "{label} should be {type} but was {value}", with three additions that fire only on the paths named:
+    /// a string in a <c>features</c> list, or as the whole value, is a feature given by name (G4); an object where an entry's <c>monster</c> takes a
+    /// name is a stat block (G5); and inside <c>custom_monsters</c> the message ends with an example of the field's value
+    /// (G3), by the last field name in the path.
+    /// </summary>
+    private static string WrongTypeProblem(string label, List<string> allowed, JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.String && FeatureItemLabel().IsMatch(label))
+        {
+            var given = Truncate(value.GetString());
+            return $"{label} is the name \"{given}\"; the simulator has no feat or subclass catalogue, so write the feature out: " +
+                   $"{{\"name\": \"{given}\", \"attacks\": [...], \"modifiers\": [...]}} (each as balance_compare's feature), " +
+                   "or leave it out and say it was not modelled";
+        }
+
+        if (value.ValueKind == JsonValueKind.Object && MonsterFieldLabel().IsMatch(label))
+        {
+            var name = value.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(n.GetString())
+                ? Truncate(n.GetString())
+                : "Homebrew Monster";
+            return $"{label} is a stat block: give it in custom_monsters and name it here, e.g. " +
+                   $"\"custom_monsters\": [{{\"name\": \"{name}\", ...}}] with {{\"monster\": \"{name}\"}}";
+        }
+
+        if (value.ValueKind == JsonValueKind.Object && label.StartsWith("argument 'antimagic'", StringComparison.Ordinal) && label.EndsWith("field 'burst' field 'save'", StringComparison.Ordinal))
+        {
+            return $"{label} should be string but was an object. Give it as \"save\": \"dex\", \"dc\": 15";
+        }
+
+        var message = $"{label} should be {string.Join(" or ", allowed.Where(t => t != "null").DefaultIfEmpty("null"))} but was {Describe(value)}";
+        if (label.StartsWith("argument 'custom_monsters'", StringComparison.Ordinal) &&
+            LastFieldOfLabel().Match(label) is { Success: true } last &&
+            ShapeExamples.For(last.Groups[1].Value) is { } example)
+        {
+            message += last.Groups[1].Value == "traits" && value.ValueKind == JsonValueKind.Object && TraitsObjectAdvice(value) is { } advice
+                ? ". " + advice
+                : $". Give it as \"{last.Groups[1].Value}\": {example}";
+        }
+
+        return message;
     }
 
     // The one required object argument whose schema lists the field, or null.

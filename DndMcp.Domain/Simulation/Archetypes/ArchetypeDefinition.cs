@@ -76,23 +76,20 @@ internal sealed class ArchetypeDefinition
     /// <summary>The build's modifiers with step values and level ranges, the same at every level.</summary>
     public required IReadOnlyList<ModifierSpec> Modifiers { get; init; }
 
-    /// <summary>
-    /// The modifiers whose uses are spell slots, and which slots (<see cref="SlotFundedUse"/>): what a resumed fight reads
-    /// to start them from the slots the live fight has left. Empty for a class that casts nothing from its slots here.
-    /// </summary>
-    public IReadOnlyList<SlotFundedUse> SlotFunded { get; init; } = [];
-
-    /// <summary>
-    /// The spells it casts once a fight from a slot and keeps up (<see cref="SlotCastSpell"/>), its main spell first: what
-    /// a resumed fight reads to leave out a spell no slot is left for. Empty for a class that casts none such here.
-    /// </summary>
-    public IReadOnlyList<SlotCastSpell> SlotCast { get; init; } = [];
-
     /// <summary>The routine in one line: "Greatsword (2d6, GWF, Graze), Extra Attack 5/11/20, Action Surge, Second Wind".</summary>
     public required string Routine { get; init; }
 
     /// <summary>Class-specific assumptions: what is modelled beyond the routine, and what is left out and why.</summary>
     public required IReadOnlyList<string> Notes { get; init; }
+
+    /// <summary>
+    /// The routine at a level when it differs by level (the cleric's Bless at levels 1-4, Stage 2), else null: then
+    /// <see cref="Routine"/> holds at every level.
+    /// </summary>
+    public Func<int, string>? RoutineAt { get; init; }
+
+    /// <summary>The notes at a level when they differ by level, else null: then <see cref="Notes"/> hold at every level.</summary>
+    public Func<int, IReadOnlyList<string>>? NotesAt { get; init; }
 
     /// <summary>The save proficiencies at a level, in str … cha order.</summary>
     public IReadOnlyList<string> SavesAt(int level)
@@ -118,10 +115,6 @@ internal sealed class ArchetypeDefinition
 /// </summary>
 internal static class ArchetypeParts
 {
-    /// <summary>The casters' note on slots; a report states it once (<see cref="ArchetypeCatalog.SharedRules"/>).</summary>
-    public const string NoUpcasting =
-        "Spells are cast at their own level (no upcasting) and none above the area spell are modelled, so high-level casting is understated.";
-
     public const int MagicWeaponLevel = 11;
     public const int LastMundaneLevel = MagicWeaponLevel - 1;
 

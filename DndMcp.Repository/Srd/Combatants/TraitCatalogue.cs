@@ -134,7 +134,6 @@ internal static partial class TraitCatalogue
     public static readonly IReadOnlyDictionary<string, string> NotModelled = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["Aberrant Ground"] = "difficult ground that can reduce Speed to 0",
-        ["Acid Absorption"] = "acid damage heals it",
         ["Adhesive"] = "creatures that touch it stick to it",
         ["Aggressive"] = "a bonus action move toward an enemy",
         ["Ambusher"] = "Advantage against surprised creatures",
@@ -146,7 +145,6 @@ internal static partial class TraitCatalogue
         ["Berserk"] = "attacks the nearest creature while berserk",
         ["Blurred Form"] = "Disadvantage on attacks against it",
         ["Brave"] = "Advantage on saves against being frightened",
-        ["Charge"] = "extra damage after moving 20+ feet",
         ["Consume Life"] = "kills a creature at 0 hit points",
         ["Corrode Metal"] = "corrodes weapons that hit it",
         ["Coven Magic"] = "spells while near two other hags",
@@ -156,7 +154,6 @@ internal static partial class TraitCatalogue
         ["Divine Eminence"] = "extra radiant damage for a spell slot",
         ["Duergar Resilience"] = "Advantage on saves against poison, spells and illusions",
         ["Fey Ancestry"] = "Advantage on saves against being charmed",
-        ["Fire Absorption"] = "fire damage heals it",
         ["Freedom of Movement"] = "magic cannot slow or restrain it",
         ["Gibbering"] = "random behaviour of creatures nearby",
         ["Gnome Cunning"] = "Advantage on mental saves against magic",
@@ -164,12 +161,10 @@ internal static partial class TraitCatalogue
         ["Grasping Tendrils"] = "tendrils that can be attacked",
         ["Horrific Appearance"] = "frightens creatures that see it",
         ["Invisibility"] = "it is invisible",
-        ["Lightning Absorption"] = "lightning damage heals it",
         ["Loathsome Limbs"] = "severed limbs become troll limbs",
         ["Multiple Heads"] = "Advantage on saves against several conditions while it has heads",
         ["Nimble Escape"] = "Disengage or Hide as a bonus action",
         ["Petrifying Gaze"] = "petrifies creatures that meet its gaze",
-        ["Pounce"] = "knocks prone and bonus-attacks after moving 20+ feet",
         ["Rampage"] = "a bonus-action bite after dropping a creature",
         ["Reactive"] = "a reaction on every turn",
         ["Reflective Carapace"] = "reflects magic missiles, lines and ranged spell attacks",
@@ -178,7 +173,6 @@ internal static partial class TraitCatalogue
         ["Steadfast"] = "cannot be frightened while an ally is near",
         ["Sure-Footed"] = "Advantage on saves against being knocked prone",
         ["Surprise Attack"] = "extra damage against surprised creatures",
-        ["Trampling Charge"] = "knocks prone and bonus-attacks after moving 20+ feet",
         ["Two Heads"] = "Advantage on saves against several conditions",
         ["Two-Headed"] = "Advantage on saves against several conditions",
         ["Vile Appearance"] = "frightens creatures that see it",
@@ -191,7 +185,7 @@ internal static partial class TraitCatalogue
         "Regeneration", "Undead Fortitude", "Relentless", "Evasion", "Sneak Attack", "Martial Advantage", "Blood Frenzy",
         "Bloodied Frenzy", "Bloodied Fury", "Reckless", "Magic Weapons", "Angelic Weapons", "Hellish Weapons",
         "Heated Body", "Corrosive Form", "Fire Form", "Fire Aura", "Heat Aura", "Stench", "Fear Aura", "Death Burst",
-        "Death Throes",
+        "Death Throes", "Acid Absorption", "Fire Absorption", "Lightning Absorption", "Charge", "Pounce", "Trampling Charge",
     ];
 
     /// <summary>The catalogue name of a trait: its name without parenthetical usage ("Legendary Resistance (3/Day)").</summary>
@@ -229,9 +223,37 @@ internal static partial class TraitCatalogue
             case "magic resistance":
                 return [Make(StatBlockValues.TraitKinds.MagicResistance)];
             case "greater magic resistance":
+                // 2024 rakshasa: "automatically succeeds on saving throws against spells and other magical effects, and the
+                // attack rolls of spells automatically miss it" (2024 5e-SRD-Monsters.json "rakshasa"). The Advantage the
+                // old reading gave stays, as the data's own Magic Resistance would.
+                return [Make(StatBlockValues.TraitKinds.GreaterMagicResistance), Make(StatBlockValues.TraitKinds.MagicResistance)];
             case "limited magic immunity":
-                log.Approximated(where, "Simulated as Magic Resistance (Advantage on saves against spells and magical effects), which understates it.");
-                return [Make(StatBlockValues.TraitKinds.MagicResistance)];
+            {
+                // 2014 rakshasa: "can't be affected or detected by spells of 6th level or lower unless it wishes to be", and
+                // "advantage on saving throws against all other spells and magical effects" (2014 "rakshasa").
+                var level = ImmuneSpellLevel().Match(text);
+                if (!level.Success)
+                {
+                    log.Unparsed(where, "The highest spell level it ignores could not be read; it is simulated as Magic Resistance.");
+                    return [Make(StatBlockValues.TraitKinds.MagicResistance)];
+                }
+
+                return
+                [
+                    Make(StatBlockValues.TraitKinds.SpellImmunity) with { Amount = int.Parse(level.Groups["n"].Value, CultureInfo.InvariantCulture) },
+                    Make(StatBlockValues.TraitKinds.MagicResistance),
+                ];
+            }
+
+            case "acid absorption":
+            case "fire absorption":
+            case "lightning absorption":
+                return [Make(StatBlockValues.TraitKinds.AbsorbDamage) with { DamageTypes = [name[..name.IndexOf(' ', StringComparison.Ordinal)].ToLowerInvariant()] }];
+            case "charge":
+            case "pounce":
+            case "trampling charge":
+                // The attack it rides on is found once the actions are read (MonsterReading.ApplyCharges).
+                return [Make(StatBlockValues.TraitKinds.Charge)];
             case "pack tactics":
                 return [Make(StatBlockValues.TraitKinds.PackTactics)];
             case "legendary resistance":
@@ -485,6 +507,9 @@ internal static partial class TraitCatalogue
 
         return trait with { Save = spec, Damage = damage, Area = area, Condition = condition };
     }
+
+    [GeneratedRegex(@"spells of (?<n>\d+)(?:st|nd|rd|th) level or lower", RegexOptions.IgnoreCase)]
+    private static partial Regex ImmuneSpellLevel();
 
     [GeneratedRegex(@"takes (?<n>\d+) damage or less", RegexOptions.IgnoreCase)]
     private static partial Regex RelentlessAmount();

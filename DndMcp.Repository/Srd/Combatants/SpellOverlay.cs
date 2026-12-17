@@ -125,7 +125,7 @@ public sealed class SpellOverlay
 /// </summary>
 public sealed record SpellOverlayEntry
 {
-    /// <summary><see cref="StatBlockValues.ActionKinds"/>: attack, save, auto_hit, heal or parry.</summary>
+    /// <summary><see cref="StatBlockValues.ActionKinds"/>: attack, save, auto_hit, heal, parry or counter.</summary>
     public string? Kind { get; init; }
 
     /// <summary>Attack spells: melee or ranged.</summary>
@@ -178,6 +178,15 @@ public sealed record SpellOverlayEntry
     /// many hit points dies outright; one with more takes <see cref="Damage"/>, if any.
     /// </summary>
     public int? KillAtOrBelowHp { get; init; }
+
+    /// <summary>Save spells: the target has Advantage on the first save, as in a fight Charm Person and Dominate give it ("if you or your allies are fighting it").</summary>
+    public bool? SaveAdvantage { get; init; }
+
+    /// <summary>
+    /// Power Word Stun: "If the target has 150 hit points or fewer, it is stunned. Otherwise, the spell has no effect."
+    /// A target with at most this many hit points gets <see cref="Condition"/>; one with more is not affected.
+    /// </summary>
+    public int? ConditionAtOrBelowHp { get; init; }
 
     /// <summary>
     /// How the simulator simplifies an effect that lingers (a zone's damage dealt once, on casting). Becomes an
@@ -241,7 +250,7 @@ public sealed record SpellOverlayEntry
         foreach (var (field, value, min, max) in new (string, int?, int, int)[]
                  {
                      ("targets", Targets, 1, 20), ("upcast_targets", UpcastTargets, 0, 10), ("ac_bonus", AcBonus, 1, 10),
-                     ("kill_at_or_below_hp", KillAtOrBelowHp, 1, 1000),
+                     ("kill_at_or_below_hp", KillAtOrBelowHp, 1, 1000), ("condition_at_or_below_hp", ConditionAtOrBelowHp, 1, 1000),
                  })
         {
             if (value is { } n && (n < min || n > max))
@@ -263,6 +272,8 @@ public sealed record SpellOverlayDamage(string Dice, string? Type);
 
 /// <summary>
 /// The condition a failed save (or a hit) imposes. For <c>save_ends</c> the repeated save is the spell's own; for
-/// <c>until_escape</c> the escape DC is the spell's save DC.
+/// <c>until_escape</c> the escape DC is the spell's save DC. The three flags are <see cref="ConditionEffect"/>'s
+/// (Stage 3): it ends when its holder takes damage, its holder loses its turns, or its holder saves again each time it
+/// takes damage.
 /// </summary>
-public sealed record SpellOverlayCondition(string Condition, string Duration, int? Rounds = null);
+public sealed record SpellOverlayCondition(string Condition, string Duration, int? Rounds = null, bool? EndsOnDamage = null, bool? LosesTurns = null, bool? SaveOnDamage = null);

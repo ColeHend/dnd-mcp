@@ -13,12 +13,38 @@
     "upcast_targets": 1,
     "note": "The caster blinds rather than deafens: deafness has no effect in the simulator."
   },
+  "charm-person": {
+    "kind": "save", "save": "wis", "on_success": "none", "save_advantage": true,
+    "condition": {"condition": "charmed", "duration": "fight", "ends_on_damage": true},
+    "upcast_targets": 1,
+    "note": "It targets humanoids only; the simulator does not check creature types."
+  },
   "cloudkill": {
     "approximation": "The fog lingers and damages creatures that enter or start their turn in it; the simulator deals its damage once, when it is cast."
+  },
+  "command": {
+    "kind": "save", "save": "wis", "on_success": "none",
+    "condition": {"condition": "prone", "duration": "until_end_of_target_turn", "loses_turns": true},
+    "upcast_targets": 1,
+    "approximation": "Command is simulated as Grovel: the target falls Prone and loses its next turn."
+  },
+  "counterspell": {
+    "kind": "counter"
   },
   "disintegrate": {
     "no_area": true,
     "note": "One creature: the record's 10-foot cube is the portion of a Huge object it destroys."
+  },
+  "dominate-monster": {
+    "kind": "save", "save": "wis", "on_success": "none", "save_advantage": true,
+    "condition": {"condition": "charmed", "duration": "rounds", "rounds": 10, "loses_turns": true, "save_on_damage": true},
+    "approximation": "A dominated creature loses its turns (Charmed, saving each time it takes damage); it is not turned against its allies."
+  },
+  "dominate-person": {
+    "kind": "save", "save": "wis", "on_success": "none", "save_advantage": true,
+    "condition": {"condition": "charmed", "duration": "rounds", "rounds": 10, "loses_turns": true, "save_on_damage": true},
+    "note": "It targets humanoids only; the simulator does not check creature types.",
+    "approximation": "A dominated creature loses its turns (Charmed, saving each time it takes damage); it is not turned against its allies."
   },
   "eldritch-blast": {
     "cantrip": "beams"
@@ -27,6 +53,12 @@
     "kind": "save", "save": "str", "on_success": "none",
     "condition": {"condition": "restrained", "duration": "until_escape"},
     "approximation": "The plants restrain creatures in the area when it is cast; the escape check is Strength only in the text, where the simulator lets the target use its better of Strength and Dexterity."
+  },
+  "fear": {
+    "kind": "save", "save": "wis", "on_success": "none",
+    "condition": {"condition": "frightened", "duration": "save_ends", "rounds": 10, "loses_turns": true},
+    "area": {"shape": "cone", "size": 30},
+    "approximation": "Frightened and loses its turns, saving at the end of each."
   },
   "flame-strike": {
     "area": {"shape": "cylinder", "size": 10},
@@ -60,6 +92,11 @@
     "kind": "auto_hit",
     "kill_at_or_below_hp": 100,
     "note": "A target with 100 hit points or fewer dies outright; the spell has no effect on one with more."
+  },
+  "power-word-stun": {
+    "kind": "auto_hit", "save": "con", "condition_at_or_below_hp": 150,
+    "condition": {"condition": "stunned", "duration": "save_ends"},
+    "note": "A target with 150 hit points or fewer is stunned and saves at the end of each of its turns; one with more is not affected."
   },
   "scorching-ray": {
     "kind": "attack", "attack": "ranged",

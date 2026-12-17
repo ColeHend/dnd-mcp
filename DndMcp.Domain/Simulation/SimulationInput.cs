@@ -42,10 +42,7 @@ public static partial class SimulationInput
             [SimulationValues.Positions.Set.What] = Table(
                 ("melee", SimulationValues.Positions.Front), ("frontline", SimulationValues.Positions.Front),
                 ("ranged", SimulationValues.Positions.Back), ("rear", SimulationValues.Positions.Back), ("backline", SimulationValues.Positions.Back)),
-            [SimulationValues.Targeting.PartySet.What] = Table(
-                ("focus", SimulationValues.Targeting.FocusFire), ("lowest_hp", SimulationValues.Targeting.FocusFire),
-                ("random", SimulationValues.Targeting.Spread), ("dangerous", SimulationValues.Targeting.Threat)),
-            [SimulationValues.Targeting.EnemiesSet.What] = Table(
+            [SimulationValues.Targeting.Set.What] = Table(
                 ("focus", SimulationValues.Targeting.FocusFire), ("lowest_hp", SimulationValues.Targeting.FocusFire),
                 ("random", SimulationValues.Targeting.Spread), ("dangerous", SimulationValues.Targeting.Threat),
                 ("healers", SimulationValues.Targeting.HealerFirst), ("concentration", SimulationValues.Targeting.BreakConcentration)),
@@ -110,7 +107,7 @@ public static partial class SimulationInput
     }
 
     /// <summary>The closest of <paramref name="values"/> to <paramref name="key"/> by edit distance, when only one is that close.</summary>
-    internal static string? Nearest(IEnumerable<string> values, string key)
+    public static string? Nearest(IEnumerable<string> values, string key)
     {
         var scored = values
             .Select(v => (Value: v, Key: Key(v)))
@@ -311,9 +308,47 @@ public static partial class SimulationInput
     /// <returns>The entry as JSON, and the CR it was sized for.</returns>
     public static (string Json, int ChallengeRating) NotFoundBuild(string name, string edition, int? level, int? hp, int? ac, int count = 1)
     {
+        name = TemplateName(name);
+        var (cr, t) = TemplateSize(edition, level, hp, ac);
+        var json =
+            $"{{\"name\": \"{Json(name)}\", " +
+            (count is > 1 and <= SimulationLimits.MaxCount ? $"\"count\": {count.ToString(CultureInfo.InvariantCulture)}, " : string.Empty) +
+            $"\"build\": {{\"name\": \"{Json(name)}\", \"level\": {t.Level.ToString(CultureInfo.InvariantCulture)}, " +
+            $"\"attacks\": [{{\"name\": \"{TypicalAttack}\", \"count\": {t.Attacks.ToString(CultureInfo.InvariantCulture)}, \"to_hit\": {{\"total\": {t.ToHit.ToString(CultureInfo.InvariantCulture)}}}, " +
+            $"\"damage\": \"{t.Damage}\", \"damage_type\": \"bludgeoning\", \"ability_to_damage\": false, \"properties\": [\"melee\"]}}]}}, " +
+            $"\"hp\": {t.HitPoints.ToString(CultureInfo.InvariantCulture)}, \"ac\": {t.ArmorClass.ToString(CultureInfo.InvariantCulture)}}}";
+        return (json, cr);
+    }
+
+    /// <summary>
+    /// The same creature as a <c>custom_monsters</c> block that runs as given (Stage 3, 3.1), sized exactly as
+    /// <see cref="NotFoundBuild"/> sizes it (same CR rule, same typical numbers): <c>{"name", "cr", "ac", "hp", "multiattack"
+    /// (only when the typical creature attacks twice), "actions"}</c>.
+    /// </summary>
+    /// <returns>The block as JSON, and the CR it was sized for.</returns>
+    public static (string Json, int ChallengeRating) NotFoundCustomBlock(string name, string edition, int? level, int? hp, int? ac)
+    {
+        name = TemplateName(name);
+        var (cr, t) = TemplateSize(edition, level, hp, ac);
+        var json =
+            $"{{\"name\": \"{Json(name)}\", \"cr\": {cr.ToString(CultureInfo.InvariantCulture)}, " +
+            $"\"ac\": {t.ArmorClass.ToString(CultureInfo.InvariantCulture)}, \"hp\": {t.HitPoints.ToString(CultureInfo.InvariantCulture)}, " +
+            (t.Attacks > 1 ? $"\"multiattack\": [{{\"{TypicalAttack}\": {t.Attacks.ToString(CultureInfo.InvariantCulture)}}}], " : string.Empty) +
+            $"\"actions\": [{{\"name\": \"{TypicalAttack}\", \"to_hit\": {t.ToHit.ToString(CultureInfo.InvariantCulture)}, " +
+            $"\"damage\": \"{t.Damage}\", \"damage_type\": \"bludgeoning\"}}]}}";
+        return (json, cr);
+    }
+
+    private static string TemplateName(string name)
+    {
         ArgumentNullException.ThrowIfNull(name);
         name = string.Concat(name.Trim().Where(c => !char.IsControl(c)));
-        name = name.Length == 0 ? "Creature" : name.Length > DslLimits.MaxBuildNameLength ? name[..DslLimits.MaxBuildNameLength].TrimEnd() : name;
+        return name.Length == 0 ? "Creature" : name.Length > DslLimits.MaxBuildNameLength ? name[..DslLimits.MaxBuildNameLength].TrimEnd() : name;
+    }
+
+    // The CR is the entry's level when it gives one, else the CR whose typical HP is nearest the entry's hp, else 5.
+    private static (int ChallengeRating, TypicalCreature Typical) TemplateSize(string edition, int? level, int? hp, int? ac)
+    {
         var rows = MonsterStatsEmpirical.Rows(edition == DslValues.Editions.E2014 ? DslValues.Editions.E2014 : DslValues.Editions.E2024);
         int cr;
         if (level is { } l)
@@ -329,15 +364,7 @@ public static partial class SimulationInput
             cr = 5;
         }
 
-        var t = Typical(edition, ChallengeRating.All.First(c => c.Whole == cr), hp, ac);
-        var json =
-            $"{{\"name\": \"{Json(name)}\", " +
-            (count is > 1 and <= SimulationLimits.MaxCount ? $"\"count\": {count.ToString(CultureInfo.InvariantCulture)}, " : string.Empty) +
-            $"\"build\": {{\"name\": \"{Json(name)}\", \"level\": {t.Level.ToString(CultureInfo.InvariantCulture)}, " +
-            $"\"attacks\": [{{\"name\": \"{TypicalAttack}\", \"count\": {t.Attacks.ToString(CultureInfo.InvariantCulture)}, \"to_hit\": {{\"total\": {t.ToHit.ToString(CultureInfo.InvariantCulture)}}}, " +
-            $"\"damage\": \"{t.Damage}\", \"damage_type\": \"bludgeoning\", \"ability_to_damage\": false, \"properties\": [\"melee\"]}}]}}, " +
-            $"\"hp\": {t.HitPoints.ToString(CultureInfo.InvariantCulture)}, \"ac\": {t.ArmorClass.ToString(CultureInfo.InvariantCulture)}}}";
-        return (json, cr);
+        return (cr, Typical(edition, ChallengeRating.All.First(c => c.Whole == cr), hp, ac));
     }
 
     /// <summary>The attack's name in a typical creature's build.</summary>
@@ -428,7 +455,7 @@ public static partial class SimulationInput
         string.Concat(text.Trim().Where(c => !char.IsControl(c)).Select(c => c is '"' or '\\' ? $"\\{c}" : c.ToString()));
 
     /// <summary>The comparison key: lower case with spaces, hyphens and underscores removed, as <see cref="DslValueSet"/> matches.</summary>
-    internal static string Key(string text) =>
+    public static string Key(string text) =>
         string.Concat(text.Trim().ToLowerInvariant().Where(c => c is not (' ' or '-' or '_')));
 
     /// <summary>

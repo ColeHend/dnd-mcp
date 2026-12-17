@@ -716,58 +716,63 @@ public sealed class TrackerSimulationTests
     private const string Wizard5 = """{ "classes": [{ "class": "wizard", "level": 5 }], "max_hp": 32, "ac": 12 }""";
 
     [Fact]
-    public void FromState_AWizardWithNoThirdLevelSlotsLeft_CastsNoFireball_TheReportDiffers()
+    public void FromState_AnArchetypeWizard_TheSheetsSlotsStartItsPools_NoThirdLevelLeftCastsNothingAtThird()
     {
+        // Stage 2 (WIRE X5): an archetype caster's slot plan spends real pools, so the sheet's slots are those pools, by
+        // level; nothing is "not simulated" and no spell has uses of its own.
         var (s, sheets) = Caster(Wizard5);
         var full = Resume(s, sheets);
-        Assert.Equal(2, full.Party[0].Start!.UsesLeft!["Fireball"]);
+        Assert.Equal(new Dictionary<string, int> { ["slot:1"] = 4, ["slot:2"] = 3, ["slot:3"] = 2 }, full.Party[0].Start!.UsesLeft!.OrderBy(p => p.Key).ToDictionary());
 
         var spent = Resume(Step(s, new UseOp(["aria"]) { SlotLevel = 3, Amount = 2 }).Next, sheets);
 
-        Assert.Equal(0, spent.Party[0].Start!.UsesLeft!["Fireball"]);
-        Assert.Contains("Aria: spell slots are not simulated: 1st-level 4/4 left, 2nd-level 3/3 left.", spent.Notes);
-        // F2R05: a slot-funded use with no slot left is said, as a spell cast once a fight is.
-        Assert.Equal(["Aria: Fireball has no slots left (3rd level or higher)."], spent.Notes.Where(n => n.Contains("Fireball", StringComparison.Ordinal)));
-        Assert.DoesNotContain(full.Notes, n => n.Contains("Fireball", StringComparison.Ordinal));
-        Assert.DoesNotContain(spent.Notes, n => n.Contains("slot:", StringComparison.Ordinal));
+        Assert.Equal(0, spent.Party[0].Start!.UsesLeft!["slot:3"]);
+        Assert.False(spent.Party[0].Start!.UsesLeft!.ContainsKey("Fireball"));
+        Assert.DoesNotContain(spent.Notes, n => n.StartsWith("Aria:", StringComparison.Ordinal));
+        Assert.DoesNotContain(full.Notes, n => n.StartsWith("Aria:", StringComparison.Ordinal));
         var before = Run(full, E2024).Combatants.Single(c => c.Name == "Aria");
         var after = Run(spent, E2024).Combatants.Single(c => c.Name == "Aria");
-        Assert.True(before.Resources.Single(r => r.Name == "Fireball").MeanUsed > 0);
-        Assert.Equal(0, after.Resources.Single(r => r.Name == "Fireball").MeanUsed);
+        Assert.True(before.Resources.Single(r => r.Name == "spell slots (slot:3)").MeanUsed > 0);
+        Assert.Equal(0, after.Resources.Single(r => r.Name == "spell slots (slot:3)").MeanUsed);
         Assert.NotEqual(before.DamageDealt, after.DamageDealt);
     }
 
     [Fact]
-    public void FromState_HigherSlotsFundTheAreaSpell_TheHealersFirstLevelSlotsFundOnlyItsHeal()
+    public void FromState_AnArchetypeCaster_EachLevelsSlotsAreThatPool()
     {
-        // Wizard 7 (4, 3, 3, 1): Fireball is every slot of 3rd level or higher; a bard 5 (4, 3, 2): Shatter 2nd+, Healing Word 1st.
+        // Wizard 7 (4, 3, 3, 1) spends its 4th; a bard 5 (4, 3, 2) three 1st and a 3rd. Each pool is the level's slots left.
         var (s, sheets) = Caster("""{ "classes": [{ "class": "wizard", "level": 7 }], "max_hp": 40, "ac": 12 }""");
         s = Step(s, new UseOp(["aria"]) { SlotLevel = 4 }).Next;
-        Assert.Equal(3, Resume(s, sheets).Party[0].Start!.UsesLeft!["Fireball"]);
+        var wizard = Resume(s, sheets).Party[0].Start!.UsesLeft!;
+        Assert.Equal((3, 0), (wizard["slot:3"], wizard["slot:4"]));
 
         var (b, bard) = Caster("""{ "classes": [{ "class": "bard", "level": 5 }], "max_hp": 38, "ac": 13 }""");
         b = Step(Step(b, new UseOp(["aria"]) { SlotLevel = 1, Amount = 3 }).Next, new UseOp(["aria"]) { SlotLevel = 3 }).Next;
         var start = Resume(b, bard);
-        Assert.Equal((1, 4), (start.Party[0].Start!.UsesLeft!["Healing Word"], start.Party[0].Start!.UsesLeft!["Shatter"]));
+        Assert.Equal((1, 3, 1), (start.Party[0].Start!.UsesLeft!["slot:1"], start.Party[0].Start!.UsesLeft!["slot:2"], start.Party[0].Start!.UsesLeft!["slot:3"]));
         Assert.DoesNotContain(start.Notes, n => n.StartsWith("Aria: spell slots", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void FromState_APactCaster_ThePactSlotsOfTheSpellsLevelOrHigherFundItToo_LowerOnesAreNoted()
+    public void FromState_APactCaster_ThePactSlotsJoinThePoolOfTheirLevel_ALevelTheSheetLacksIsEmpty()
     {
+        // A sorcerer 5 / warlock 5 sheet is a level 10 sorcerer archetype (4, 3, 3, 3, 2): its 3rd-level pool is the
+        // sheet's two 3rd-level slots and two 3rd-level pact slots (at most the pool's 3); the 4th and 5th it records none of.
         var (s, sheets) = Caster("""{ "classes": [{ "class": "sorcerer", "level": 5 }, { "class": "warlock", "level": 5 }], "max_hp": 50, "ac": 13, "slots": [4, 3, 2], "pact": { "level": 3, "max": 2 } }""");
-        Assert.Equal(4, Resume(s, sheets).Party[0].Start!.UsesLeft!["Lightning Bolt"]);
+        var fresh = Resume(s, sheets).Party[0].Start!.UsesLeft!;
+        Assert.Equal((4, 3, 3, 0, 0), (fresh["slot:1"], fresh["slot:2"], fresh["slot:3"], fresh["slot:4"], fresh["slot:5"]));
 
         s = Step(Step(s, new UseOp(["aria"]) { Pact = true }).Next, new UseOp(["aria"]) { SlotLevel = 3 }).Next;
         var resumed = Resume(s, sheets);
-        Assert.Equal(2, resumed.Party[0].Start!.UsesLeft!["Lightning Bolt"]);
-        Assert.Contains("Aria: spell slots are not simulated: 1st-level 4/4 left, 2nd-level 3/3 left.", resumed.Notes);
+        Assert.Equal(2, resumed.Party[0].Start!.UsesLeft!["slot:3"]);
+        Assert.DoesNotContain(resumed.Notes, n => n.StartsWith("Aria:", StringComparison.Ordinal));
 
-        // A warlock's Pact Magic casts its Hex (CR03): simulated, so never "not simulated"; one slot left still casts it.
+        // A warlock's Pact Magic is its slot:3 pool, which casts its Hex: simulated, so never "not simulated".
         var (w, warlock) = Caster("""{ "classes": [{ "class": "warlock", "level": 5 }], "max_hp": 38, "ac": 13, "pact": { "level": 3, "max": 2 } }""");
         w = Step(w, new UseOp(["aria"]) { Pact = true }).Next;
         var hex = Resume(w, warlock);
         Assert.DoesNotContain(hex.Notes, n => n.StartsWith("Aria:", StringComparison.Ordinal));
+        Assert.Equal(1, hex.Party[0].Start!.UsesLeft!["slot:3"]);
         Assert.Empty(hex.Party[0].Start!.Unavailable);
     }
 
@@ -814,21 +819,22 @@ public sealed class TrackerSimulationTests
     // Spells cast once a fight from a slot (CR03) and slots two spells share (CR04)
 
     [Theory]
-    [InlineData("""{ "classes": [{ "class": "cleric", "level": 5 }], "max_hp": 38, "ac": 18 }""", false, "Spirit Guardians", "3rd")]
-    [InlineData("""{ "classes": [{ "class": "druid", "level": 5 }], "max_hp": 38, "ac": 15 }""", false, "Call Lightning", "3rd")]
-    [InlineData("""{ "classes": [{ "class": "warlock", "level": 5 }], "max_hp": 38, "ac": 13, "pact": { "level": 3, "max": 2 } }""", true, "Hex", "1st")]
-    public void FromState_ASpellCastOnceAFight_NoSlotOfItsLevelLeft_IsNotCast_TheReportDiffers_TheNoteSaysWhy(string sheet, bool pact, string spell, string level)
+    [InlineData("""{ "classes": [{ "class": "cleric", "level": 5 }], "max_hp": 38, "ac": 18 }""", false, "Spirit Guardians")]
+    [InlineData("""{ "classes": [{ "class": "druid", "level": 5 }], "max_hp": 38, "ac": 15 }""", false, "Call Lightning")]
+    [InlineData("""{ "classes": [{ "class": "warlock", "level": 5 }], "max_hp": 38, "ac": 13, "pact": { "level": 3, "max": 2 } }""", true, "Hex")]
+    public void FromState_ASpellCastOnceAFight_NoSlotOfItsLevelLeft_IsNotCast_TheReportDiffers(string sheet, bool pact, string spell)
     {
-        // CR03: Spirit Guardians, Call Lightning and Hex are one slot a fight with no uses to count down, so a caster with
-        // every such slot spent kept casting them: the resumed report was byte-identical to the full-slots one.
+        // CR03: Spirit Guardians, Call Lightning and Hex had no uses to count down, so a caster with every such slot spent
+        // kept casting them. Since Stage 2 (WIRE X5) the slot plan pays for them from the pool the sheet's slots start: an
+        // empty 3rd-level pool casts none of them, with nothing to note.
         var (s, sheets) = Caster(sheet);
         var full = Resume(s, sheets);
         var spent = Resume(Step(s, pact ? new UseOp(["aria"]) { Pact = true, Amount = 2 } : new UseOp(["aria"]) { SlotLevel = 3, Amount = 2 }).Next, sheets);
 
         Assert.Empty(full.Party[0].Start!.Unavailable);
-        Assert.DoesNotContain(full.Notes, n => n.Contains(spell, StringComparison.Ordinal));
-        Assert.Equal([spell], spent.Party[0].Start!.Unavailable);
-        Assert.Contains($"Aria: no spell slot is left for {spell} ({level} level or higher), so the resumed fight does not cast it.", spent.Notes);
+        Assert.Empty(spent.Party[0].Start!.Unavailable);
+        Assert.Equal(0, spent.Party[0].Start!.UsesLeft!["slot:3"]);
+        Assert.DoesNotContain(spent.Notes, n => n.Contains(spell, StringComparison.Ordinal));
         Assert.NotEqual(Run(full, E2024).Combatants.Single(c => c.Name == "Aria").DamageDealt, Run(spent, E2024).Combatants.Single(c => c.Name == "Aria").DamageDealt);
     }
 
@@ -836,7 +842,7 @@ public sealed class TrackerSimulationTests
     public void FromState_ConcentratingOnTheSpell_WithNoSlotLeft_KeepsItRunning_ButCastsItNoMore()
     {
         // CR03: a spell already held is the fight's (the resume models it running); with no slot left it is not cast again
-        // once its concentration ends.
+        // once its concentration ends (the plan's 3rd-level pool is empty, WIRE X5).
         var (s, sheets) = Caster("""{ "classes": [{ "class": "druid", "level": 5 }], "max_hp": 38, "ac": 15 }""");
         s = Step(s, new ConcentrationOp(["aria"]) { Spell = "Call Lightning", SlotLevel = 3, Duration = "10 minutes" }).Next;
         s = Step(s, new UseOp(["aria"]) { SlotLevel = 3 }).Next;
@@ -845,56 +851,42 @@ public sealed class TrackerSimulationTests
         var dropped = Resume(Step(s, new ConcentrationOp(["aria"]) { Drop = true }).Next, sheets);
 
         Assert.Equal("Call Lightning", held.Party[0].Start!.Concentration);
-        Assert.Equal(["Call Lightning"], held.Party[0].Start!.Unavailable);
-        Assert.Contains("Aria: no spell slot is left to cast Call Lightning again (3rd level or higher): it runs while its concentration holds.", held.Notes);
-        Assert.Contains("Aria: no spell slot is left for Call Lightning (3rd level or higher), so the resumed fight does not cast it.", dropped.Notes);
+        Assert.Equal(0, held.Party[0].Start!.UsesLeft!["slot:3"]);
+        Assert.Empty(held.Party[0].Start!.Unavailable);
         Assert.True(Run(held, E2024).Combatants.Single(c => c.Name == "Aria").DamageDealt.Mean > Run(dropped, E2024).Combatants.Single(c => c.Name == "Aria").DamageDealt.Mean);
     }
 
     [Fact]
-    public void FromState_TwoSpellsCastOnceAFight_ShareTheSlotsLeft_TheMainSpellFirst_SpiritualWeaponToo()
+    public void FromState_TwoSpellsOnTheSlotsLeft_ShareThePools()
     {
-        // CR03: the 2014 cleric's Spirit Guardians (3rd level or higher) is cast before Spiritual Weapon (2nd or higher), an
-        // attack; one 3rd-level slot left and no 2nd funds Spirit Guardians only.
+        // CR04: the 2014 cleric's Spirit Guardians (3rd level or higher) and Spiritual Weapon (2nd or higher) share the
+        // slots. Since Stage 2 (WIRE X5) they are pools the plan spends as it chooses, so the sheet gives slots, not spells.
         const string Cleric = """{ "classes": [{ "class": "cleric", "level": 5 }], "max_hp": 38, "ac": 18 }""";
         var (s, sheets) = Caster(Cleric, edition: E2014);
         s = Step(s, new UseOp(["aria"]) { SlotLevel = 2, Amount = 3 }).Next;
-        Assert.Empty(Resume(s, sheets).Party[0].Start!.Unavailable);
-
         var oneLeft = Step(s, new UseOp(["aria"]) { SlotLevel = 3 }).Next;
         var resumed = Resume(oneLeft, sheets);
-
-        Assert.Equal(["Spiritual Weapon"], resumed.Party[0].Start!.Unavailable);
-        Assert.Contains("Aria: no spell slot is left for Spiritual Weapon (2nd level or higher), so the resumed fight does not cast it.", resumed.Notes);
         var none = Resume(Step(oneLeft, new UseOp(["aria"]) { SlotLevel = 3 }).Next, sheets);
-        Assert.Equal(["Spirit Guardians", "Spiritual Weapon"], none.Party[0].Start!.Unavailable);
-        Assert.Contains(
-            "Aria: no spell slot is left for Spirit Guardians (3rd level or higher) or Spiritual Weapon (2nd level or higher), so the resumed fight does not cast them.",
-            none.Notes);
-        Assert.DoesNotContain(none.Notes, n => n.StartsWith("Aria: spell slots are not simulated", StringComparison.Ordinal));
-        Assert.NotEqual(Run(resumed, E2014).Combatants.Single(c => c.Name == "Aria").DamageDealt, Run(none, E2014).Combatants.Single(c => c.Name == "Aria").DamageDealt);
 
-        // A 2014 Spiritual Weapon (no concentration) the table keeps as an effect is running: it needs no slot, and the
-        // effect is simulated by it, never "not simulated".
-        var kept = Step(Step(oneLeft, new UseOp(["aria"]) { SlotLevel = 3 }).Next, new ConditionOp(["aria"]) { Add = ["Spiritual Weapon"], Duration = "1 minute" }).Next;
-        var running = Resume(kept, sheets);
-        Assert.Equal(["Spirit Guardians"], running.Party[0].Start!.Unavailable);
-        Assert.DoesNotContain(running.Notes, n => n.Contains("not simulated", StringComparison.Ordinal) && n.Contains("Spiritual Weapon", StringComparison.Ordinal));
+        Assert.Equal((0, 1), (resumed.Party[0].Start!.UsesLeft!["slot:2"], resumed.Party[0].Start!.UsesLeft!["slot:3"]));
+        Assert.Equal(0, none.Party[0].Start!.UsesLeft!["slot:3"]);
+        Assert.Empty(none.Party[0].Start!.Unavailable);
+        Assert.DoesNotContain(none.Notes, n => n.StartsWith("Aria:", StringComparison.Ordinal));
+        Assert.NotEqual(Run(resumed, E2014).Combatants.Single(c => c.Name == "Aria").DamageDealt, Run(none, E2014).Combatants.Single(c => c.Name == "Aria").DamageDealt);
     }
 
     [Fact]
     public void FromState_ASheetThatRecordsNoSlots_CastsNoSlotSpell_TheNoteSaysSoAndTheFix()
     {
-        // CR03: a multiclass sheet's slots are never derived (D18); with none recorded the 2014 ranger has none to cast
-        // Hunter's Mark from, as a slot-funded use has none, and the note says it is the sheet, not the fight.
+        // CR03: a multiclass sheet's slots are never derived (D18); with none recorded the 2014 ranger (a level 12 ranger
+        // archetype) has empty pools (WIRE X5), and the note says it is the sheet, not the fight.
         var (s, sheets) = Caster("""{ "classes": [{ "class": "ranger", "level": 6 }, { "class": "rogue", "level": 6 }], "max_hp": 80, "ac": 15 }""", edition: E2014);
 
         var resumed = Resume(s, sheets);
 
-        Assert.Equal(["Hunter's Mark"], resumed.Party[0].Start!.Unavailable);
+        Assert.Equal(new Dictionary<string, int> { ["slot:1"] = 0, ["slot:2"] = 0, ["slot:3"] = 0 }, resumed.Party[0].Start!.UsesLeft!.OrderBy(p => p.Key).ToDictionary());
         Assert.Contains(
-            "Aria: the sheet records no spell slots, so the resumed fight does not cast Hunter's Mark (1st level or higher) (give the sheet its slots with " +
-            "campaign_character update).",
+            "Aria: the sheet records no spell slots, so the resumed fight casts no slot spells (give the sheet its slots with campaign_character update).",
             resumed.Notes);
         Assert.True(Run(resumed, E2014).Resumed);
     }

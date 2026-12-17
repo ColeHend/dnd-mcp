@@ -38,17 +38,14 @@ public static class SimulationValues
         /// <summary>The reachable enemy with the highest expected damage per round (computed once per run).</summary>
         public const string Threat = "threat";
 
-        /// <summary>Enemies that can heal first, then spread (enemies side only).</summary>
+        /// <summary>Enemies that can heal first, then spread.</summary>
         public const string HealerFirst = "healer_first";
 
-        /// <summary>Concentrating enemies first, then spread (enemies side only).</summary>
+        /// <summary>Concentrating enemies first, then spread.</summary>
         public const string BreakConcentration = "break_concentration";
 
-        /// <summary>The party's choices.</summary>
-        public static readonly DslValueSet PartySet = new("party targeting policy", [FocusFire, Spread, Threat]);
-
-        /// <summary>The enemies' choices.</summary>
-        public static readonly DslValueSet EnemiesSet = new("enemies targeting policy", [Spread, FocusFire, Threat, HealerFirst, BreakConcentration]);
+        /// <summary>The choices, for either side and for a single creature.</summary>
+        public static readonly DslValueSet Set = new("targeting policy", [FocusFire, Spread, Threat, HealerFirst, BreakConcentration]);
 
         /// <summary>One line per policy for the assumptions a result lists.</summary>
         public static string Meaning(string policy) => policy switch
@@ -60,12 +57,22 @@ public static class SimulationValues
             BreakConcentration => "concentrating enemies first, then at random",
             _ => policy,
         };
+
+        /// <summary>
+        /// The enemies' policy the sensitivity pass runs (Stage 2 item 2.8, D6): focus_fire, the policy that most often
+        /// swings a fight (12 Goblin Warriors against a level 3 party win 48% spread, 18% focus fire), or spread when the
+        /// run already used focus_fire.
+        /// </summary>
+        public static string SensitivityPolicy(string enemyPolicy) => enemyPolicy == FocusFire ? Spread : FocusFire;
     }
 
     /// <summary>When a creature with Legendary Resistance turns a failed save into a success.</summary>
     public static class LegendaryResistance
     {
-        /// <summary>When the failed save would impose a condition that matters, or its damage would drop the creature to 0 HP.</summary>
+        /// <summary>
+        /// When the failed save would impose a condition that matters, or its damage would drop the creature to 0 HP, or (2024)
+        /// it would let Counterspell stop the creature's spell of 3rd level or higher (S2-D6).
+        /// </summary>
         public const string Conditions = "conditions";
 
         /// <summary>On every failed save while uses last.</summary>
@@ -76,8 +83,14 @@ public static class SimulationValues
 
         public static readonly DslValueSet Set = new("legendary resistance policy", [Conditions, Always, Never]);
 
-        public static string Meaning(string policy) => policy switch
+        /// <param name="counters">
+        /// A 2024 fight where a creature with Legendary Resistance casts a spell of 3rd level or higher and its opponents can
+        /// counter it: the default's Counterspell clause is said then. Elsewhere the text stays as it was, since the report
+        /// that carries it is hashed by the goldens.
+        /// </param>
+        public static string Meaning(string policy, bool counters = false) => policy switch
         {
+            Conditions when counters => "spent when a failed save would impose a condition, drop it to 0 HP or counter its spell of 3rd level or higher",
             Conditions => "spent when a failed save would impose a condition or drop it to 0 HP",
             Always => "spent on every failed save while uses last",
             Never => "never spent",
@@ -132,6 +145,71 @@ public static class SimulationValues
         public const string Roll = "roll";
 
         public static readonly DslValueSet Set = new("enemy_hp", [Average, Roll]);
+    }
+
+    /// <summary>
+    /// The party archetypes' weapons (<c>magic_weapons</c>, Stage 2 item 2.6): the default keeps the +1 weapon from level 11;
+    /// the others give every weapon archetype the same weapon at every level. Builds, monsters and enemy archetypes keep
+    /// their own (<see cref="Archetypes.MagicWeapons"/>).
+    /// </summary>
+    public static class MagicWeapons
+    {
+        /// <summary>The default: a mundane weapon to level 10, a +1 weapon from 11.</summary>
+        public const string ByLevel = "by_level";
+
+        /// <summary>A mundane weapon at every level.</summary>
+        public const string None = "none";
+
+        /// <summary>A +1 weapon from level 1.</summary>
+        public const string Plus1 = "+1";
+
+        /// <summary>A +2 weapon from level 1.</summary>
+        public const string Plus2 = "+2";
+
+        /// <summary>A +3 weapon from level 1.</summary>
+        public const string Plus3 = "+3";
+
+        public static readonly DslValueSet Set = new("magic weapons value", [ByLevel, None, Plus1, Plus2, Plus3]);
+
+        /// <summary>The weapon's bonus under a canonical value other than <see cref="ByLevel"/>: 0 for none, else 1-3.</summary>
+        public static int Bonus(string plan) => plan switch
+        {
+            Plus1 => 1,
+            Plus2 => 2,
+            Plus3 => 3,
+            _ => 0,
+        };
+
+        // Words models send for a value, by key (DslValueSet's: lower case, no spaces, hyphens or underscores): suggested
+        // in the refusal, never accepted (Stage 1 decision D2b). Bare numbers and "plus N" are +N; a bonus past +3 is +3.
+        private static readonly IReadOnlyDictionary<string, string> Synonyms = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["1"] = Plus1, ["2"] = Plus2, ["3"] = Plus3, ["plus1"] = Plus1, ["plus2"] = Plus2, ["plus3"] = Plus3,
+            ["+1weapon"] = Plus1, ["+2weapon"] = Plus2, ["+3weapon"] = Plus3,
+            ["4"] = Plus3, ["+4"] = Plus3, ["5"] = Plus3, ["+5"] = Plus3, ["plus4"] = Plus3, ["plus5"] = Plus3,
+            ["0"] = None, ["+0"] = None, ["no"] = None, ["false"] = None, ["off"] = None, ["mundane"] = None, ["nonmagical"] = None,
+            ["nomagic"] = None, ["nomagicweapons"] = None,
+            ["default"] = ByLevel, ["level"] = ByLevel, ["bylvl"] = ByLevel, ["auto"] = ByLevel, ["standard"] = ByLevel, ["dmg"] = ByLevel,
+        };
+
+        /// <summary>
+        /// The refusal of a value that is not one: <c>magic_weapons "1" is not a value; give one of "by_level", "none", "+1",
+        /// "+2", "+3" (did you mean "+1"?).</c> The suggestion comes from the words models use, else the nearest value by
+        /// edit distance, as every other value of this tool is suggested.
+        /// </summary>
+        public static string Refusal(string text)
+        {
+            var inner = (SimulationInput.Unquote(text) ?? text).Trim();
+            var key = DslValueSet.Key(inner);
+
+            // A minus sign is a penalty, not a hyphen: "-1" suggests nothing (the key drops hyphens, which would make it "+1").
+            var suggestion = inner.StartsWith('-') || key.Length == 0 ? null
+                : Synonyms.TryGetValue(key, out var synonym) ? synonym
+                : SimulationInput.Nearest(Set.Values, key);
+            var echoed = text.Contains('"', StringComparison.Ordinal) ? $"'{DslText.Echo(text)}'" : $"\"{DslText.Echo(text)}\"";
+            return $"magic_weapons {echoed} is not a value; give one of {string.Join(", ", Set.Values.Select(v => $"\"{v}\""))}" +
+                   $"{(suggestion is null ? string.Empty : $" (did you mean \"{suggestion}\"?)")}.";
+        }
     }
 
     /// <summary>How one fight ended.</summary>

@@ -1,4 +1,5 @@
 using DndMcp.Domain.Features;
+using DndMcp.Domain.Simulation.Archetypes;
 using V = DndMcp.Domain.Features.DslValues;
 
 namespace DndMcp.Domain.Simulation;
@@ -49,14 +50,22 @@ public static class DummyDpr
 {
     /// <summary>Runs <paramref name="iterations"/> fights of <paramref name="rounds"/> rounds.</summary>
     /// <param name="maxThreads">At most this many threads (default: all); results do not depend on it.</param>
-    public static DummyDprResult Run(ResolvedBuild build, ResolvedTarget target, int rounds, int iterations, ulong seed, int? maxThreads = null)
+    public static DummyDprResult Run(ResolvedBuild build, ResolvedTarget target, int rounds, int iterations, ulong seed, int? maxThreads = null) =>
+        RunWithTraits(build, target, rounds, iterations, seed, null, maxThreads);
+
+    /// <summary>
+    /// <see cref="Run"/> with an archetype's Stage 2 traits on the build (tests only; the public harness passes none).
+    /// The dummies are still the build's save-effect count, so a plan area spell meets one dummy.
+    /// </summary>
+    internal static DummyDprResult RunWithTraits(ResolvedBuild build, ResolvedTarget target, int rounds, int iterations, ulong seed, ArchetypeTraits? traits,
+                                                 int? maxThreads = null)
     {
         ArgumentNullException.ThrowIfNull(build);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentOutOfRangeException.ThrowIfLessThan(rounds, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(iterations, 1);
 
-        var setup = Setup(build, target, rounds);
+        var setup = Setup(build, target, rounds, traits);
         var gate = new object();
         long total = 0, totalSquares = 0, first = 0, firstSquares = 0;
         var histogram = new Dictionary<long, long>();
@@ -106,11 +115,12 @@ public static class DummyDpr
     }
 
     /// <summary>The harness's fight: the build (id 0), the target's dummies (ids 1..n) and Cleave's second creature.</summary>
-    internal static FightSetup Setup(ResolvedBuild build, ResolvedTarget target, int rounds)
+    internal static FightSetup Setup(ResolvedBuild build, ResolvedTarget target, int rounds, ArchetypeTraits? traits = null)
     {
         var templates = new List<CombatantTemplate>
         {
-            CombatantCompiler.FromBuild(build, new CombatantSpec { Hp = 1_000_000, Ac = 40, Position = SimulationValues.Positions.Front }, 0, 0, build.Name, pcLike: true),
+            CombatantCompiler.FromBuild(build, new CombatantSpec { Hp = 1_000_000, Ac = 40, Position = SimulationValues.Positions.Front }, 0, 0, build.Name, pcLike: true,
+                traits),
         };
         var main = Math.Max(1, build.SaveEffects.Select(s => s.Targets).DefaultIfEmpty(1).Max());
         for (var i = 0; i < main; i++)

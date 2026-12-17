@@ -145,6 +145,39 @@ public sealed partial class EncounterToolTests : IClassFixture<McpServerHarness>
     }
 
     [Fact]
+    public async Task CallTool_PluralWithASpellWord_IsRefusedNotReadAsTheOgre()
+    {
+        // Stage 2 HOST (b): "ogres spell" is a spell's name, so the kind word must not be dropped to read "ogres" as the Ogre.
+        var text = await Error("""{"party":[5,5,5,5],"monsters":[{"name":"ogres spell"}]}""");
+
+        Assert.Contains("ogres spell", text, StringComparison.Ordinal);
+        Assert.Contains("Ogre", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Read as", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("ogres monster")]
+    [InlineData("the ogres stat block")]
+    public async Task CallTool_PluralWithAMonsterWord_IsStillReadAsTheOgre(string name)
+    {
+        var text = await Success($$"""{"party":[5,5,5,5],"monsters":[{"name":"{{name}}"}]}""");
+
+        Assert.Contains("| Ogre (`2024/monster/ogre`) | 2 | 450 | 1 | 450 |", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("the Rust Monster", "| Rust Monster (`2024/monster/rust-monster`)")]
+    [InlineData("the Animated Armor", "| Animated Armor (`2024/monster/animated-armor`)")]
+    public async Task CallTool_ArticleBeforeAMonsterNameWithAKindWord_IsThatMonsterWithNoPluralNote(string name, string row)
+    {
+        // Stage 2 HOST (c).
+        var text = await Success($$"""{"party":[5,5,5,5],"monsters":[{"name":"{{name}}"}]}""");
+
+        Assert.Contains(row, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("a plural with no count", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task CallTool_PluralNameForBothEditions_NamesEachEditionsMonster()
     {
         // Review P5.1: "goblins" is the 2014 Goblin and the 2024 Goblin Warrior; naming only the first hid the rename.

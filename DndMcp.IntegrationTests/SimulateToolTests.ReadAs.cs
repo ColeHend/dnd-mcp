@@ -61,9 +61,9 @@ public sealed partial class SimulateToolTests
             "The name carries a count: for 3 of an SRD monster, give its name or ref alone with \"count\": 3. ",
             text, StringComparison.Ordinal);
         Assert.DoesNotContain("{\"monster\": \"Glorp\"", text, StringComparison.Ordinal);
-        var template = text[text.IndexOf("{\"name\": \"Glorp\"", StringComparison.Ordinal)..];
-        Assert.StartsWith("{\"name\": \"Glorp\", \"count\": 3, \"build\": {\"name\": \"Glorp\", ", template, StringComparison.Ordinal);
-        var run = await Simulate($$"""{"party": {{TwoFighters}}, "enemies": [{{template}}], "iterations": 30, "seed": 1}""");
+        var template = text[text.IndexOf("\"custom_monsters\": [{\"name\": \"Glorp\"", StringComparison.Ordinal)..];
+        Assert.StartsWith("\"custom_monsters\": [{\"name\": \"Glorp\", \"cr\": 5, ", template, StringComparison.Ordinal);
+        var run = await Simulate($$"""{"party": {{TwoFighters}}, "enemies": [{"monster": "Glorp x3"}], {{template}}, "iterations": 30, "seed": 1}""");
         Assert.StartsWith("# Fight simulation: Fighter ×2 vs Glorp ×3\n", run, StringComparison.Ordinal);
     }
 
@@ -135,7 +135,9 @@ public sealed partial class SimulateToolTests
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "Ogres."}]""",
         "Fighter ×2 vs Ogre", "enemies item 1 monster \"Ogres.\" → monster \"Ogre\", count 1 (a plural with no count is read as one; give count for more).")]
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "Trolls?"}]""",
-        "Fighter ×2 vs Troll", "enemies item 1 monster \"Trolls?\" → monster \"Troll\", count 1 (a plural with no count is read as one; give count for more).")]
+        "Fighter ×2 vs Troll", "enemies item 1 monster \"Trolls?\" → monster \"Troll\", count 1 (a plural with no count is read as one; give count for more).",
+        // Stage 2 item R3.2: one Troll is High by the budget for two level 5 fighters and comes out easier, so the solo note follows.
+        "\n- One monster against a level 3-8 party: this fight is easier than its XP label (the party's turns outnumber the monster's).")]
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "edition": "2014", "enemies": [{"monster": "PEGASI"}]""",
         "Fighter ×2 vs Pegasus", "enemies item 1 monster \"PEGASI\" → monster \"Pegasus\", count 1 (a plural with no count is read as one; give count for more).")]
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "edition": "2024", "enemies": [{"monster": "GOBLINS"}]""",
@@ -147,12 +149,12 @@ public sealed partial class SimulateToolTests
         "Fighter ×2 vs Lich ×2", "enemies item 1 monster \"the liches\" → 2024 Lich, count 2, the fight's edition.")]
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "edition": "2024", "enemies": [{"monster": "ogres stat block"}]""",
         "Fighter ×2 vs Ogre", "enemies item 1 monster \"ogres stat block\" → monster \"Ogre\", count 1 (a plural with no count is read as one; give count for more).")]
-    public async Task CallTool_PluralMonsterName_IsReadAsItsSingularWithOneLine(string sides, string title, string line)
+    public async Task CallTool_PluralMonsterName_IsReadAsItsSingularWithOneLine(string sides, string title, string line, string after = "")
     {
         var text = await Simulate(sides + """, "iterations": 30, "seed": 1}""");
 
         Assert.StartsWith($"# Fight simulation: {title}\n", text, StringComparison.Ordinal);
-        Assert.Equal("### Notes\n\n- Read as: " + line, NotesOf(text));
+        Assert.Equal("### Notes\n\n- Read as: " + line + after, NotesOf(text));
     }
 
     [Theory]
@@ -225,6 +227,15 @@ public sealed partial class SimulateToolTests
     [InlineData("""{"monster": "Orc", "edition": "2024"}""", "\"edition\": \"2024\", ", "Read as: enemies item 1 monster \"Orc\" → the 2014 Orc stat block (the 2024 SRD has none) in this 2024 fight.")]
     [InlineData("""{"monster": "Orc", "edition": "2024"}""", "", "Read as: enemies item 1 monster \"Orc\" → the 2014 Orc stat block (the 2024 SRD has none) in this 2024 fight.")]
     [InlineData("""{"monster": "Orc", "edition": "2014"}""", "\"edition\": \"2024\", ", "Read as: enemies item 1 monster \"Orc\" → the 2014 Orc stat block (the entry's edition) in this 2024 fight.")]
+    // Stage 1 leftover (d): an entry's edition with no such creature, in a fight of the other edition, gets the fight's own
+    // block. The lookup's note said "used in this 2024 fight" in a 2014 fight (and the mirror); the Read as line says it
+    // right, and the note is dropped.
+    [InlineData("""{"monster": "Orc", "edition": "2024"}""", "\"edition\": \"2014\", ",
+        "Read as: enemies item 1 monster \"Orc\" (edition 2024) → the 2014 Orc stat block (the 2024 SRD has none), the fight's edition.")]
+    [InlineData("""{"monster": "Orc x2", "edition": "2024"}""", "\"edition\": \"2014\", ",
+        "Read as: enemies item 1 monster \"Orc x2\" (edition 2024) → the 2014 Orc stat block (the 2024 SRD has none), count 2, the fight's edition.")]
+    [InlineData("""{"monster": "Goblin Boss", "edition": "2014"}""", "\"edition\": \"2024\", ",
+        "Read as: enemies item 1 monster \"Goblin Boss\" (edition 2014) → the 2024 Goblin Boss stat block (the 2014 SRD has none), the fight's edition.")]
     public async Task CallTool_MonsterFromAnotherEditionOrUnderAnotherName_SaysHowItWasRead(string enemy, string edition, string line)
     {
         var text = await Simulate($$"""{"party": {{TwoFighters}}, "enemies": [{{enemy}}], {{edition}}"iterations": 30, "seed": 1}""");
@@ -258,8 +269,8 @@ public sealed partial class SimulateToolTests
         const string Example = "{\"monster\": \"2024/monster/ogre\", \"count\": 3}";
         Assert.Contains("Close SRD names: Ogre (`2024/monster/ogre`)", refusal, StringComparison.Ordinal);
         Assert.Contains($"The name carries a count: for 3 of an SRD monster, give its ref alone with count, e.g. {Example}. If none of the close names " +
-                        "is the creature (the SRD has only some of the Monster Manual), give it as a build with hp and ac instead of monster.", refusal, StringComparison.Ordinal);
-        Assert.DoesNotContain("This entry runs as given", refusal, StringComparison.Ordinal);
+                        "is the creature (the SRD has only some of the Monster Manual), give its stat block in custom_monsters and name it in monster.", refusal, StringComparison.Ordinal);
+        Assert.DoesNotContain("runs as given", refusal, StringComparison.Ordinal);
         Assert.StartsWith("# Fight simulation: Fighter ×2 vs Ogre ×3\n", await Simulate($$"""{"party": {{TwoFighters}}, "enemies": [{{Example}}], "iterations": 30, "seed": 1}"""),
             StringComparison.Ordinal);
     }
@@ -417,14 +428,17 @@ public sealed partial class SimulateToolTests
     [Fact]
     public async Task CallTool_NonSrdMonster_RefusalsTemplateRunsAsGiven()
     {
-        // B·M11 (contract 1.8): the template is taken out of the refusal and sent back unchanged. The old one's
-        // "attacks": [...] could not run, and models bracketed the fight or gave up on it.
+        // B·M11 (contract 1.8), Stage 3 B5: the template is taken out of the refusal and sent back unchanged, beside the
+        // entry the refusal says to keep. The old build's "attacks": [...] could not run, and models bracketed the fight or
+        // gave up on it.
         var refusal = await Error($$"""{"party": {{TwoFighters}}, "enemies": [{"monster": "Mind Flayer"}], "iterations": 500, "seed": 1}""");
-        var template = refusal[refusal.IndexOf("{\"name\": \"Mind Flayer\"", StringComparison.Ordinal)..];
+        var template = refusal[refusal.IndexOf("\"custom_monsters\": [{\"name\": \"Mind Flayer\"", StringComparison.Ordinal)..];
 
-        Assert.Contains("This entry runs as given, sized as a typical CR 5 monster; change hp, ac, to_hit and damage to the creature's own: ", refusal, StringComparison.Ordinal);
-        Assert.Contains("\"to_hit\": {\"total\": ", template, StringComparison.Ordinal);
-        var text = await Simulate($$"""{"party": {{TwoFighters}}, "enemies": [{{template}}], "iterations": 200, "seed": 1}""");
+        Assert.Contains("give its stat block in custom_monsters and keep this entry's monster name. This block runs as given, sized as a typical CR 5 monster; " +
+                        "change ac, hp, to_hit and damage to the creature's own and add its other actions: ", refusal, StringComparison.Ordinal);
+        Assert.Contains("\"to_hit\": ", template, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"build\"", template, StringComparison.Ordinal);
+        var text = await Simulate($$"""{"party": {{TwoFighters}}, "enemies": [{"monster": "Mind Flayer"}], {{template}}, "iterations": 200, "seed": 1}""");
         Assert.StartsWith("# Fight simulation: Fighter ×2 vs Mind Flayer\n", text, StringComparison.Ordinal);
     }
 
@@ -434,7 +448,7 @@ public sealed partial class SimulateToolTests
         var refusal = await Error($$"""{"party": {{TwoFighters}}, "enemies": [{"monster": "Mind Flayer", "level": 7, "hp": 71, "ac": 15}], "iterations": 500, "seed": 1}""");
 
         Assert.Contains("sized as a typical CR 7 monster with this entry's own hp and ac;", refusal, StringComparison.Ordinal);
-        Assert.Matches(new Regex("\"level\": 7, .*\"hp\": 71, \"ac\": 15\\}$"), refusal);
+        Assert.Matches(new Regex("\"cr\": 7, \"ac\": 15, \"hp\": 71, .*\\}\\]$"), refusal);
     }
 
     [Theory]
@@ -487,6 +501,6 @@ public sealed partial class SimulateToolTests
 
         Assert.StartsWith($"{Prefix}Invalid simulation: party item 1 ({archetype}): archetype \"{archetype}\" names a {named} subclass (", text, StringComparison.Ordinal);
         Assert.Contains($"\"archetype\": \"{named}\" plays a plain {named}", text, StringComparison.Ordinal);
-        Assert.Contains("give a build instead", text, StringComparison.Ordinal);
+        Assert.Contains("add \"features\"", text, StringComparison.Ordinal);
     }
 }

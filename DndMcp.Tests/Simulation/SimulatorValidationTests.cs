@@ -83,7 +83,7 @@ public sealed class SimulatorValidationTests
     public void UnknownPolicy_ListsTheAcceptedValues()
     {
         var message = Refusal(SimKit.Spec([Fighter], [Ogre], policies: new PolicySpec { Party = "sideways" }));
-        Assert.Contains("policies party \"sideways\" is not a party targeting policy; give focus_fire, spread or threat.", message);
+        Assert.Contains("policies party \"sideways\" is not a targeting policy; give focus_fire, spread, threat, healer_first or break_concentration.", message);
     }
 
     [Fact]

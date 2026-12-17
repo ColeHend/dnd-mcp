@@ -103,21 +103,15 @@ public static class SpellNormalizer
         ["blur"] = "Disadvantage on attacks against the caster",
         ["calm-emotions"] = "suppresses charm and fear",
         ["charm-monster"] = "charms",
-        ["charm-person"] = "charms",
-        ["command"] = "a one-word command",
         ["confusion"] = "random behaviour",
         ["conjure-elemental"] = "summons",
         ["contagion"] = "a disease",
         ["control-water"] = "moves water",
-        ["counterspell"] = "stops a spell",
         ["create-undead"] = "creates undead",
         ["dispel-evil-and-good"] = "wards and banishes",
         ["dispel-magic"] = "ends spells",
-        ["dominate-monster"] = "control",
-        ["dominate-person"] = "control",
         ["enlarge-reduce"] = "size and damage",
         ["faerie-fire"] = "Advantage against outlined creatures",
-        ["fear"] = "frightens and makes creatures flee",
         ["fire-shield"] = "retaliation damage and resistance",
         ["fly"] = "flight",
         ["freedom-of-movement"] = "immunity to restraint",
@@ -133,14 +127,13 @@ public static class SpellNormalizer
         ["mind-blank"] = "mental protection",
         ["mirror-image"] = "duplicates that absorb attacks",
         ["plane-shift"] = "banishes a creature to another plane",
-        ["power-word-stun"] = "stuns a creature with 150 hit points or fewer",
         ["protection-from-poison"] = "poison resistance",
         ["ray-of-enfeeblement"] = "halves Strength-based damage",
         ["sanctuary"] = "wards a creature from attacks",
         ["shapechange"] = "transformation",
         ["shield-of-faith"] = "+2 AC for an ally",
         ["silence"] = "blocks verbal spells",
-        ["sleep"] = "puts creatures to sleep",
+        ["sleep"] = "puts creatures to sleep", // 2014 only: its HP pool is not modelled (the 2024 overlay entry has a kind, so this is never read for it)
         ["slow"] = "slows creatures",
         ["stoneskin"] = "resistance to weapon damage",
         ["suggestion"] = "a compelled course of action",
@@ -275,13 +268,14 @@ public static class SpellNormalizer
         {
             Name = name,
             Kind = profile.Kind,
-            Slot = profile.Kind == SpellProfileKinds.Parry ? StatBlockValues.ActionSlots.Reaction : slot,
+            Slot = profile.Kind is SpellProfileKinds.Parry or SpellProfileKinds.Counter ? StatBlockValues.ActionSlots.Reaction : slot,
             IsSpell = true,
             Magical = true,
             SpellLevel = profile.Level == 0 ? 0 : castLevel,
             Concentration = profile.Concentration,
             Usage = usage,
             KillAtOrBelowHp = profile.KillAtOrBelowHp,
+            ConditionAtOrBelowHp = profile.ConditionAtOrBelowHp,
             Text = profile.Name,
             Notes = notes,
         };
@@ -299,7 +293,7 @@ public static class SpellNormalizer
                 };
             case SpellProfileKinds.Save:
             {
-                var save = new SaveSpec(profile.SaveAbility!, dc ?? 0, profile.OnSuccess ?? StatBlockValues.OnSuccess.None);
+                var save = new SaveSpec(profile.SaveAbility!, dc ?? 0, profile.OnSuccess ?? StatBlockValues.OnSuccess.None) { Advantage = profile.SaveAdvantage ? true : null };
                 return action with
                 {
                     Save = save,
@@ -311,7 +305,15 @@ public static class SpellNormalizer
             }
 
             case SpellProfileKinds.AutoHit:
-                return action with { Damage = damage, Targets = Math.Max(1, targets) };
+                // Power Word Stun: no save to start, so the save that ends the condition is built here, not stored on the action.
+                return action with
+                {
+                    Damage = damage,
+                    Targets = Math.Max(1, targets),
+                    Condition = profile.Condition is { } stun && profile.SaveAbility is { } stunSave
+                        ? Condition(stun, new SaveSpec(stunSave, dc ?? 0, StatBlockValues.OnSuccess.None), dc)
+                        : null,
+                };
             case SpellProfileKinds.Heal:
             {
                 var healing = profile.Healing ?? DamageFormula.Zero;
@@ -330,6 +332,8 @@ public static class SpellNormalizer
 
             case SpellProfileKinds.Parry:
                 return action with { AcBonus = profile.AcBonus };
+            case SpellProfileKinds.Counter:
+                return action with { Targets = 1, CounterDc = dc };
             default:
                 throw new InvalidOperationException($"{profile.Ref} is not a combat spell ({profile.Kind}).");
         }
@@ -341,9 +345,12 @@ public static class SpellNormalizer
         Duration = condition.Duration,
         Rounds = condition.Rounds,
         SaveEnds = condition.Duration == StatBlockValues.Durations.SaveEnds && save is not null
-            ? save with { OnSuccess = StatBlockValues.OnSuccess.None }
+            ? save with { OnSuccess = StatBlockValues.OnSuccess.None, Advantage = null } // the repeated save has no Advantage
             : null,
         EscapeDc = condition.Duration == StatBlockValues.Durations.UntilEscape ? dc : null,
+        EndsOnDamage = condition.EndsOnDamage == true ? true : null,
+        LosesTurns = condition.LosesTurns == true ? true : null,
+        SaveOnDamage = condition.SaveOnDamage == true ? true : null,
     };
 
     private static (int Level, bool Concentration) LevelAndConcentration(SrdDocument spell)
@@ -465,6 +472,8 @@ public static class SpellNormalizer
             HealingAddsModifier = entry.HealModifier ?? derived.HealingAddsModifier,
             UpcastHealing = entry.UpcastHeal is { } up ? ProseText.Dice(up) : derived.UpcastHealing,
             AcBonus = entry.AcBonus ?? derived.AcBonus,
+            SaveAdvantage = entry.SaveAdvantage ?? derived.SaveAdvantage,
+            ConditionAtOrBelowHp = entry.ConditionAtOrBelowHp ?? derived.ConditionAtOrBelowHp,
             KillAtOrBelowHp = entry.KillAtOrBelowHp ?? derived.KillAtOrBelowHp,
             Approximation = entry.Approximation ?? derived.Approximation,
             Reason = null,

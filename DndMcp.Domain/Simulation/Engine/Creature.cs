@@ -11,6 +11,7 @@ internal sealed class Creature
         T = template;
         Id = template.Id;
         Side = template.Side;
+        ChargeReady = template.HasCharge;
         RechargeReady = new bool[template.Limited.Length];
         UsesLeft = new int[template.Limited.Length];
         PoolLeft = new int[template.PoolSizes.Length];
@@ -21,6 +22,30 @@ internal sealed class Creature
         {
             Pc = new PcState(pc);
         }
+
+        // The creature's own copies of what Wild Shape changes for a fight (Stage 2): templates are shared by the fights on
+        // every thread, so a write into T.Saves would leak across fights. Saves is allocated once here and filled by copy.
+        Front = template.Front;
+        Ac = template.ArmorClass;
+        Saves = new int[template.Saves.Length];
+        Array.Copy(template.Saves, Saves, Saves.Length);
+
+        if (template.Pc?.Slots is { } slots)
+        {
+            SlotState = new PcSlotState(slots);
+        }
+
+        if (template.Martial is { } martial)
+        {
+            Martial = new MartialState(martial);
+        }
+
+        if (template.Form is { } form)
+        {
+            Form = new FormState(form);
+        }
+
+        Allies = new AllyState();
     }
 
     public CombatantTemplate T { get; }
@@ -54,6 +79,16 @@ internal sealed class Creature
 
     public readonly List<ActiveCondition> Conditions = [];
     public readonly int[] CondCount = new int[Cond.Count];
+
+    /// <summary>
+    /// Stage 3: how many held conditions make it skip its turns (<see cref="ConditionTemplate.LosesTurns"/>). Kept by
+    /// <c>AddCondition</c> and <c>RemoveAt</c>; <c>CanAct</c> requires 0. Not Incapacitated: concentration, Rage, Wild Shape
+    /// and auras persist, and it keeps its reaction.
+    /// </summary>
+    public int TurnsLost;
+
+    /// <summary>Stage 3: its charge rider is still unspent (its first turn). Starts from <see cref="CombatantTemplate.HasCharge"/>.</summary>
+    public bool ChargeReady;
 
     public bool Dodging;
 
@@ -108,6 +143,36 @@ internal sealed class Creature
 
     public PcState? Pc { get; }
 
+    /// <summary>On the front line this fight: the template's, until Wild Shape makes the druid a front-liner (Stage 2).</summary>
+    public bool Front;
+
+    /// <summary>Its own AC this fight, before a Shield and cover (<c>Fight.ArmorClass</c>): the template's, or a Wild Shape form's.</summary>
+    public int Ac;
+
+    /// <summary>
+    /// Its save bonuses this fight, in <c>DslValues.Abilities.All</c> order: a copy of the template's (never the
+    /// template's array), whose Str/Dex/Con a Wild Shape form swaps for its own.
+    /// </summary>
+    public readonly int[] Saves;
+
+    /// <summary>A caster archetype's slot state (Stage 2), or null when its build has no slot plan.</summary>
+    public PcSlotState? SlotState { get; }
+
+    /// <summary>A martial archetype's state (Stage 2), or null when its template has no martial traits.</summary>
+    public MartialState? Martial { get; }
+
+    /// <summary>The buffs on it (Stage 2): every creature has one, so anyone can be blessed or marked.</summary>
+    public AllyState? Allies { get; }
+
+    /// <summary>A druid archetype's Wild Shape state (Stage 2), or null when its template has no form.</summary>
+    public FormState? Form { get; }
+
+    /// <summary>
+    /// Its anti-magic state (lane ANTI, A2): set by a fight that has fields, null in every other fight. Reset with the
+    /// creature.
+    /// </summary>
+    public FieldState? FieldState { get; set; }
+
     /// <summary>
     /// The effects it can no longer be affected by this fight, as <see cref="EffectKey"/>s: a stat block action or rider
     /// with <see cref="StatBlockAction.ImmuneAfterSuccess"/> ("the creature is immune to the dragon's Frightful Presence
@@ -139,6 +204,19 @@ internal sealed class Creature
     public long TakenRaw;
     public long TakenEffective;
     public int Kills;
+
+    /// <summary>
+    /// What this creature's own bursts did this fight (3.4): a death burst's, or an anti-magic object's. Counted from the
+    /// targets' state before and after, drawing no die. Bursts that went off, creatures caught, HP removed (effective, temporary
+    /// HP included), creatures dropped to 0 HP, killed, and concentrations ended.
+    /// </summary>
+    public int BurstsSet;
+
+    public int BurstCaught;
+    public long BurstRemoved;
+    public int BurstDropped;
+    public int BurstKilled;
+    public int BurstConcentration;
     public int LegendaryResistanceSpent;
     public int LegendaryActionsUsed;
     public readonly int[] LimitedUsed;
@@ -182,6 +260,8 @@ internal sealed class Creature
         DeathFailures = 0;
         Conditions.Clear();
         Array.Clear(CondCount);
+        TurnsLost = 0;
+        ChargeReady = T.HasCharge;
         Dodging = false;
         RecklessActive = false;
         SappedBy = -1;
@@ -217,12 +297,26 @@ internal sealed class Creature
         TakenRaw = 0;
         TakenEffective = 0;
         Kills = 0;
+        BurstsSet = 0;
+        BurstCaught = 0;
+        BurstRemoved = 0;
+        BurstDropped = 0;
+        BurstKilled = 0;
+        BurstConcentration = 0;
         LegendaryResistanceSpent = 0;
         LegendaryActionsUsed = 0;
         Array.Clear(LimitedUsed);
         Array.Clear(PoolUsed);
         _immunities.Clear();
         Pc?.Reset();
+        Front = T.Front;
+        Ac = T.ArmorClass;
+        Array.Copy(T.Saves, Saves, Saves.Length);
+        SlotState?.Reset();
+        Martial?.Reset();
+        Allies?.Reset();
+        Form?.Reset();
+        FieldState?.Reset();
     }
 }
 

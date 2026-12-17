@@ -342,8 +342,9 @@ public sealed record StartNameMatches(
     public IReadOnlyList<string> Unavailable { get; init; } = [];
 
     /// <summary>
-    /// For each name in <see cref="UsesLeft"/> that is a build resource, its uses in a fresh fight (the most a start can
-    /// give it): what a loader sharing slots among several such modifiers allots each at most (review CR04).
+    /// For each name in <see cref="UsesLeft"/> that is a build resource or a slot pool ("slot:3"), its uses in a fresh fight
+    /// (the most a start can give it): what a loader sharing slots among several such modifiers allots each at most
+    /// (review CR04), and an archetype caster's slots of each level (Stage 2).
     /// </summary>
     public IReadOnlyDictionary<string, int> FreshUses { get; init; } = new Dictionary<string, int>(StringComparer.Ordinal);
 }

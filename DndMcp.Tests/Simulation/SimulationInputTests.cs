@@ -70,8 +70,8 @@ public sealed class SimulationInputTests
 
         var message = Refusal(SimKit.Spec([front], [Ogre], policies: new PolicySpec { Party = "focus", Enemies = "healers" }));
 
-        Assert.Contains("policies party \"focus\" is not a party targeting policy (did you mean focus_fire?); give focus_fire, spread or threat.", message);
-        Assert.Contains("policies enemies \"healers\" is not an enemies targeting policy (did you mean healer_first?)", message);
+        Assert.Contains("policies party \"focus\" is not a targeting policy (did you mean focus_fire?); give focus_fire, spread, threat, healer_first or break_concentration.", message);
+        Assert.Contains("policies enemies \"healers\" is not a targeting policy (did you mean healer_first?); give focus_fire, spread, threat, healer_first or break_concentration.", message);
         Assert.Contains("party item 1 (Fighter): position \"melee\" is not a position (did you mean front?); give front or back.", message);
     }
 

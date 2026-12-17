@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using V = DndMcp.Domain.Features.DslValues;
 
@@ -72,7 +73,7 @@ internal sealed partial class Fight
                     continue;
                 }
 
-                if (petrified || Qualifier.Applies(t.Resist[type], magical, silvered, adamantine))
+                if (petrified || Qualifier.Applies(ResistOf(target, type), magical, silvered, adamantine)) // Stage 2 hook (MARTIAL): Rage-gated resistance
                 {
                     x = FloorHalf(x);
                 }
@@ -120,7 +121,18 @@ internal sealed partial class Fight
             return default;
         }
 
+        if (ObjectIgnoresDamage(target)) // Stage 2 hook (ANTI): an object immune to spells, while a spell resolves
+        {
+            return default;
+        }
+
+        var absorbedHeal = AbsorbDamage(target, perType, halve); // Stage 3 hook (FEAT-E): the damage an absorbing creature turns into healing
         var total = Adjust(target, perType, magical, silvered, adamantine, halve, out var types, out var radiant);
+        if (absorbedHeal > 0)
+        {
+            HealAbsorbed(target, absorbedHeal); // Stage 3 hook (FEAT-E): before the no-damage return, so an all-absorbed hit still heals
+        }
+
         if (total <= 0)
         {
             if (_log is not null)
@@ -166,10 +178,17 @@ internal sealed partial class Fight
         var dropped = false;
         var killed = false;
         var survives = target.Hp > 0 && rest < target.Hp;
-        if (_log is not null && !survives)
+        if (!survives)
         {
-            // What the damage does next (a drop, a death, a burst) is logged after it.
-            _log.Line($"    {target.Label} takes {described}");
+            if (_log is not null)
+            {
+                // What the damage does next (a drop, a death, a burst) is logged after it.
+                _log.Line($"    {target.Label} takes {described}");
+            }
+
+            // A 2014 form ends when its hit points are gone, after the "takes" line of the hit that ended it (lane POLISH
+            // P12, check FORM W3) and before the drop, as before.
+            FormAfterAbsorb(target); // Stage 2 hook (FORM): a 2014 form ends when its hit points are gone
         }
 
         if (target.Hp > 0)
@@ -238,9 +257,19 @@ internal sealed partial class Fight
         }
 
         target.TakenEffective += effective;
-        if (_log is not null && survives)
+        if (effective > 0)
         {
-            _log.Line($"    {target.Label} takes {described} → {Status(target)}");
+            EndOnDamage(target); // Stage 3 hook (FEAT-E): conditions that end on damage, and a new save for those that allow one
+        }
+
+        if (survives)
+        {
+            if (_log is not null)
+            {
+                _log.Line($"    {target.Label} takes {described} → {Status(target)}");
+            }
+
+            FormAfterAbsorb(target); // Stage 2 hook (FORM): a 2014 form ends when its hit points are gone (nothing above reads the form)
         }
 
         if (!target.Dead && target.ConcentrationToken != 0)
@@ -346,6 +375,11 @@ internal sealed partial class Fight
             return;
         }
 
+        if (ObjectBreaks(target)) // Stage 2 hook (ANTI): an object is destroyed (no kill), bursts and ends its field
+        {
+            return;
+        }
+
         target.Dead = true;
         target.Down = false;
         target.Stable = false;
@@ -354,6 +388,7 @@ internal sealed partial class Fight
         target.Dropped = true;
         EndConcentration(target, "dies");
         ReleaseGrapples(target);
+        CarrierFalls(target); // Stage 2 hook (ANTI): a carried field drops its object or ends
         if (source is not null && source.Side != target.Side)
         {
             source.Kills++;
@@ -374,6 +409,11 @@ internal sealed partial class Fight
     /// <summary>Healing: capped at the maximum; from 0 HP it wakes (still prone) and its death saves reset.</summary>
     internal void Heal(Creature healer, Creature target, int amount, string what)
     {
+        if (HealBlocked(target)) // Stage 3 hook (FEAT-E): a 2024 target drained to a maximum of 0 cannot be healed
+        {
+            return;
+        }
+
         if (target.Dead || amount <= 0)
         {
             return;
@@ -466,6 +506,7 @@ internal sealed partial class Fight
 
         var token = c.ConcentrationToken;
         c.ConcentrationToken = 0;
+        FieldConcentrationEnds(c); // Stage 2 hook (ANTI): a concentration field its carrier holds ends
         foreach (var other in _c)
         {
             for (var i = other.Conditions.Count - 1; i >= 0; i--)
@@ -491,12 +532,18 @@ internal sealed partial class Fight
         c.ConcentrationLabel = null;
     }
 
-    /// <summary>Incapacitation ends concentration, the Dodge and every grapple the creature holds.</summary>
+    /// <summary>
+    /// Incapacitation ends concentration, the Dodge and every grapple the creature holds. A drop to 0 HP that does not kill
+    /// comes through here too (<see cref="DropToZero"/>), so the Stage 2 hooks below see both.
+    /// </summary>
     private void OnIncapacitated(Creature c, string why)
     {
         EndConcentration(c, why);
         ReleaseGrapples(c);
         c.Dodging = false;
+        MartialIncapacitated(c); // Stage 2 hook (MARTIAL): Rage ends (unconscious; 2024 below 15: incapacitated)
+        FormIncapacitated(c); // Stage 2 hook (FORM): Wild Shape ends (2014 unconscious; 2024 incapacitated or 0 HP)
+        CarrierFalls(c); // Stage 2 hook (ANTI): a carried field drops its object or ends
     }
 
     private void ReleaseGrapples(Creature source)
@@ -578,9 +625,16 @@ internal sealed partial class Fight
             Immunity = source is null ? -1 : immunity,
         });
         target.CondCount[condition]++;
+        if (template.LosesTurns)
+        {
+            target.TurnsLost++;
+        }
+
         if (_log is not null && !quiet)
         {
-            _log.Line($"    {target.Label} is {Cond.Name(condition)} ({DescribeDuration(template)})");
+            _log.Line(template.LosesTurns
+                ? $"    {target.Label} loses its turns ({DescribeDuration(template)})"
+                : $"    {target.Label} is {Cond.Name(condition)} ({DescribeDuration(template)})");
         }
 
         if (condition == Cond.Exhaustion && target.Exhaustion >= 6)
@@ -624,6 +678,11 @@ internal sealed partial class Fight
     {
         var active = target.Conditions[index];
         target.CondCount[active.Condition]--;
+        if (active.Template.LosesTurns)
+        {
+            target.TurnsLost--;
+        }
+
         target.Conditions.RemoveAt(index);
         target.BecomeImmuneToEffect(active.Source, active.Immunity);
     }
@@ -659,14 +718,22 @@ internal sealed partial class Fight
 
     /// <summary>
     /// A saving throw against an effect, with the target's Legendary Resistance per policy: "conditions" spends a use when
-    /// the failure would impose a condition that matters or its damage would drop the creature to 0 HP.
+    /// the failure would impose a condition that matters or its damage would drop the creature to 0 HP, or when it would
+    /// let a 2024 Counterspell stop a spell of 3rd level or higher (<paramref name="counteredLevel"/>, S2-D6).
     /// </summary>
-    private bool SaveAgainst(Creature target, string ability, int dc, bool magical, bool imposesCondition, int[]? failDamage, bool halveOnFail, string what)
+    /// <param name="counteredLevel">For a 2024 Counterspell's save: the level of the spell it would stop; else 0.</param>
+    private bool SaveAgainst(Creature target, string ability, int dc, bool magical, bool imposesCondition, int[]? failDamage, bool halveOnFail, string what,
+                             int counteredLevel = 0, bool advantage = false)
     {
-        var success = SavingThrow(target, ability, dc, magical, out var text);
+        var success = SavingThrow(target, ability, dc, magical, out var text, advantage: advantage);
         if (_log is not null)
         {
             _log.Line($"    {target.Label} vs {what}: {text} → {(success ? "success" : "failure")}");
+        }
+
+        if (!success && IndomitableReroll(target, ability, dc, magical, imposesCondition, failDamage, halveOnFail, -1, what)) // Stage 2 hook (MARTIAL): Indomitable
+        {
+            success = true;
         }
 
         if (!success && target.LegendaryResistanceLeft > 0)
@@ -675,7 +742,7 @@ internal sealed partial class Fight
             {
                 SimulationValues.LegendaryResistance.Always => true,
                 SimulationValues.LegendaryResistance.Never => false,
-                _ => imposesCondition || (failDamage is not null && WouldDrop(target, failDamage, magical, halveOnFail)),
+                _ => imposesCondition || counteredLevel >= ResistedCounterLevel || (failDamage is not null && WouldDrop(target, failDamage, magical, halveOnFail)),
             };
             if (spend)
             {
@@ -708,12 +775,12 @@ internal sealed partial class Fight
     /// trip Relentless, Undead Fortitude or massive damage before a death that has none. (The 2014 Slaying Longbow's rider
     /// carries no damage of its own; the hit's damage lands before it, and its threshold is read after that damage.)
     /// </summary>
-    private void ResolveSave(Creature source, Creature target, string ability, int dc, string onSuccess, bool magical, int[]? rolled,
-                             ConditionTemplate? condition, int token, string what, ConditionTemplate[]? extra = null, int immunity = -1, bool lethal = false)
+    private DamageResult ResolveSave(Creature source, Creature target, string ability, int dc, string onSuccess, bool magical, int[]? rolled,
+                             ConditionTemplate? condition, int token, string what, ConditionTemplate[]? extra = null, int immunity = -1, bool lethal = false, bool advantage = false)
     {
         if (target.Dead || ShrugsOff(source, target, immunity, what))
         {
-            return;
+            return default;
         }
 
         var evasion = Evades(target, ability, onSuccess);
@@ -723,7 +790,7 @@ internal sealed partial class Fight
             imposes |= Imposes(target, more);
         }
 
-        var success = SaveAgainst(target, ability, dc, magical, imposes, rolled, evasion, what);
+        var success = SaveAgainst(target, ability, dc, magical, imposes, rolled, evasion, what, advantage: advantage);
         if (success)
         {
             target.BecomeImmuneToEffect(source.Id, immunity);
@@ -731,18 +798,19 @@ internal sealed partial class Fight
         else if (lethal)
         {
             Slay(source, target, what);
-            return;
+            return default;
         }
 
+        var dealt = default(DamageResult);
         if (rolled is not null)
         {
             if (!success)
             {
-                ApplyDamage(source, target, rolled, magical, false, false, false, halve: evasion);
+                dealt = ApplyDamage(source, target, rolled, magical, false, false, false, halve: evasion);
             }
             else if (onSuccess == V.OnSuccess.Half && !evasion)
             {
-                ApplyDamage(source, target, rolled, magical, false, false, false, halve: true);
+                dealt = ApplyDamage(source, target, rolled, magical, false, false, false, halve: true);
             }
         }
 
@@ -758,6 +826,8 @@ internal sealed partial class Fight
                 AddCondition(source, target, more, token, immunity: immunity);
             }
         }
+
+        return dealt;
     }
 
     /// <summary>Whether <paramref name="target"/> is immune to this effect of <paramref name="source"/> (it succeeded against it, or shook it off, before).</summary>
@@ -853,7 +923,8 @@ internal sealed partial class Fight
         RollParts(effect.Damage, rolled, false);
         if (effect.Save is { } save)
         {
-            ResolveSave(source, target, save.Ability, save.Dc, save.OnSuccess, false, effect.Damage.Length > 0 ? rolled : null, effect.Condition, 0, effect.Name);
+            ResolveSave(source, target, save.Ability, save.Dc, save.OnSuccess, false, effect.Damage.Length > 0 ? rolled : null, effect.Condition, 0, effect.Name,
+                advantage: SaveWithAdvantage(target, save)); // Stage 3 hook (FEAT-S)
         }
         else
         {
@@ -877,7 +948,7 @@ internal sealed partial class Fight
     {
         foreach (var other in _c)
         {
-            if (other.Side != c.Side && other.Up && other.T.Front)
+            if (other.Side != c.Side && other.Up && other.Front)
             {
                 TraitDamage(c, other, aura);
             }
@@ -890,7 +961,7 @@ internal sealed partial class Fight
     /// </summary>
     private void AurasOn(Creature c)
     {
-        if (!c.T.Front)
+        if (!c.Front)
         {
             return;
         }
@@ -909,28 +980,77 @@ internal sealed partial class Fight
     {
         var targets = new List<Creature>();
         PickArea(c, Math.Max(1, burst.AreaCount), targets);
+        BurstOn(c, burst, targets);
+    }
+
+    /// <summary>
+    /// A burst's one shared roll, then each target's save (or the damage, with no save): a death burst's, or an anti-magic
+    /// object's (lane ANTI). The burst's source counts what it did (3.4) from the targets' state before and after, drawing
+    /// nothing. A <paramref name="header"/> (an object's) is logged even with no one in reach, and is followed by the burst's
+    /// own totals; a death burst has none, so its log lines are as they always were.
+    /// </summary>
+    private void BurstOn(Creature c, TraitEffect burst, List<Creature> targets, string? header = null)
+    {
+        if (!_seeding)
+        {
+            c.BurstsSet++; // first, so a burst that catches no one still counts as gone off
+        }
+
         if (targets.Count == 0)
         {
+            if (header is not null && _log is not null)
+            {
+                _log.Line($"{header}: it catches no one");
+            }
+
             return;
         }
 
         if (_log is not null)
         {
-            _log.Line($"  {c.Label}'s {burst.Name}");
+            _log.Line(header ?? $"  {c.Label}'s {burst.Name}");
         }
 
         var rolled = new int[DamageTypes.Count];
         RollParts(burst.Damage, rolled, false);
+        int caught = 0, dropped = 0, killed = 0, ended = 0;
+        long removed = 0;
         foreach (var target in targets)
         {
+            var taken = target.TakenEffective;
+            var up = target.Up;
+            var dead = target.Dead;
+            var concentrating = target.ConcentrationToken != 0;
             if (burst.Save is { } save)
             {
-                ResolveSave(c, target, save.Ability, save.Dc, save.OnSuccess, false, burst.Damage.Length > 0 ? rolled : null, burst.Condition, 0, burst.Name);
+                ResolveSave(c, target, save.Ability, save.Dc, save.OnSuccess, false, burst.Damage.Length > 0 ? rolled : null, burst.Condition, 0, burst.Name,
+                advantage: SaveWithAdvantage(target, save)); // Stage 3 hook (FEAT-S)
             }
             else
             {
                 ApplyDamage(c, target, rolled, false, false, false, false, false);
             }
+
+            caught++;
+            removed += target.TakenEffective - taken;
+            dropped += up && !target.Up ? 1 : 0;
+            killed += !dead && target.Dead ? 1 : 0;
+            ended += concentrating && target.ConcentrationToken == 0 ? 1 : 0;
+        }
+
+        if (!_seeding)
+        {
+            c.BurstCaught += caught;
+            c.BurstRemoved += removed;
+            c.BurstDropped += dropped;
+            c.BurstKilled += killed;
+            c.BurstConcentration += ended;
+        }
+
+        if (header is not null && _log is not null)
+        {
+            _log.Line($"    {c.Label}'s burst: {caught} caught, {removed} HP removed, {(dropped == 0 ? "none" : dropped.ToString(CultureInfo.InvariantCulture))} dropped to 0 HP" +
+                      $"{(killed > 0 ? $", {killed} killed" : "")}{(ended > 0 ? $", {ended} concentrations ended" : "")}");
         }
     }
 

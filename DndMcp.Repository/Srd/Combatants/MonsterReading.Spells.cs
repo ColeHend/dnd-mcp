@@ -130,6 +130,13 @@ internal sealed partial class MonsterReading
                 action = action with { Notes = [.. action.Notes, $"The stat block notes: {dataNote}."] };
             }
 
+            if (action.Kind == StatBlockValues.ActionKinds.Counter)
+            {
+                // Counterspell (Stage 3 F6): the 2024 save is the caster's Constitution save against this DC; the 2014 check
+                // is d20 + the spellcasting ability modifier (the to-hit bonus less proficiency) against 10 + the spell's level.
+                action = action with { CounterDc = dc, CounterCheckBonus = attack - _m.ProficiencyBonus };
+            }
+
             if (sc.Dc is null && action.Save is not null)
             {
                 action = action with { Notes = [.. action.Notes, string.Create(CultureInfo.InvariantCulture, $"Save DC {dc} computed as 8 + proficiency + {ability} (the data gives none).")] };
@@ -142,7 +149,13 @@ internal sealed partial class MonsterReading
                 _log.Approximated(spell.Name, approximation);
             }
 
-            if (action.Kind == StatBlockValues.ActionKinds.Parry)
+            if (spell.Slug == "charm-person" && block.Desc.Contains("doesn’t end the spell", StringComparison.Ordinal))
+            {
+                // The 2024 vampire's Charm: its own Bite is the one damage that leaves the spell standing (the overlay ends it on any).
+                _log.Approximated(spell.Name, "Any damage ends it here; the text says the vampire's Bite does not.");
+            }
+
+            if (action.Kind is StatBlockValues.ActionKinds.Parry or StatBlockValues.ActionKinds.Counter)
             {
                 _reactions.Add(action);
             }

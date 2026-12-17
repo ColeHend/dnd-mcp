@@ -13,7 +13,11 @@ internal sealed class RunTally
         RoundsHistogram = new long[setup.RoundCap];
         Creatures = setup.Templates.Select(t => new CreatureTally(t)).ToArray();
         Entries = setup.Entries.Select(ids => new EntryTally(ids)).ToArray();
+        Fields = setup.Fields is { } fields ? new FieldTally(fields) : null; // Stage 2 hook (ANTI): the fields' counts, only with fields
     }
+
+    /// <summary>The anti-magic counts (lane ANTI), or null when the run has no fields.</summary>
+    public FieldTally? Fields { get; }
 
     public int RoundCap { get; }
 
@@ -197,6 +201,8 @@ internal sealed class RunTally
             Entries[i].Merge(other.Entries[i]);
         }
 
+        Fields?.Merge(other.Fields!);
+
         VariantWins += other.VariantWins;
         VariantAnyDeath += other.VariantAnyDeath;
         VariantAnyDying += other.VariantAnyDying;
@@ -245,6 +251,10 @@ internal sealed class CreatureTally
     public long TakenRaw;
     public long TakenEffective;
     public long Kills;
+
+    /// <summary>Its own bursts (3.4): how many went off, and what they did, summed over the fights.</summary>
+    public long Bursts, BurstCaught, BurstRemoved, BurstDropped, BurstKilled, BurstConcentration;
+
     public long LegendaryResistance;
     public long LegendaryActions;
     public readonly long[] ResourceUsed;
@@ -296,6 +306,12 @@ internal sealed class CreatureTally
         TakenRaw += c.TakenRaw;
         TakenEffective += c.TakenEffective;
         Kills += c.Kills;
+        Bursts += c.BurstsSet;
+        BurstCaught += c.BurstCaught;
+        BurstRemoved += c.BurstRemoved;
+        BurstDropped += c.BurstDropped;
+        BurstKilled += c.BurstKilled;
+        BurstConcentration += c.BurstConcentration;
         LegendaryResistance += c.LegendaryResistanceSpent;
         LegendaryActions += c.LegendaryActionsUsed;
         if (c.Pc is { } pc)
@@ -334,6 +350,12 @@ internal sealed class CreatureTally
         TakenRaw += other.TakenRaw;
         TakenEffective += other.TakenEffective;
         Kills += other.Kills;
+        Bursts += other.Bursts;
+        BurstCaught += other.BurstCaught;
+        BurstRemoved += other.BurstRemoved;
+        BurstDropped += other.BurstDropped;
+        BurstKilled += other.BurstKilled;
+        BurstConcentration += other.BurstConcentration;
         LegendaryResistance += other.LegendaryResistance;
         LegendaryActions += other.LegendaryActions;
         for (var i = 0; i < ResourceUsed.Length; i++)

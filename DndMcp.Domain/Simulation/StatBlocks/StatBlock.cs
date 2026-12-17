@@ -31,6 +31,9 @@ public sealed record StatBlock
 
     public required string Name { get; init; }
 
+    /// <summary>A custom block's base ref (the SRD monster it started from); null for an SRD block. Stage 3.</summary>
+    public string? BasedOn { get; init; }
+
     /// <summary><see cref="DslValues.Editions"/>: "2014" or "2024". Decides surprise, exhaustion, concentration's DC cap.</summary>
     public required string Edition { get; init; }
 
@@ -206,6 +209,9 @@ public sealed record StatBlockTrait
     /// <summary>Uses per day (Legendary Resistance).</summary>
     public int? Uses { get; init; }
 
+    /// <summary>The highest spell level an <c>absorbs_spells</c> trait takes in; <c>spell_immunity</c> keeps its level in <see cref="Amount"/>. Stage 3.</summary>
+    public int? MaxLevel { get; init; }
+
     /// <summary>The trait's text from the data, for the combatant view and for warnings.</summary>
     public required string Text { get; init; }
 }
@@ -289,7 +295,10 @@ public sealed record StatBlockAction
     /// <summary>Use-actions kind: what it uses, by resolved name (an entry of the stat block's actions or spells).</summary>
     public IReadOnlyList<ActionUse> Uses { get; init; } = [];
 
-    /// <summary>A spell (its damage is magical; Magic Resistance applies to its saves; it can be counterspelled — not modelled).</summary>
+    /// <summary>
+    /// A spell (its damage is magical; Magic Resistance applies to its saves; an opposing wizard, sorcerer or warlock archetype
+    /// can counter it from level 5, while a monster's own Counterspell is not modelled).
+    /// </summary>
     public bool IsSpell { get; init; }
 
     /// <summary>Spells: the level it is cast at (2024 data gives the cast level; 2014 the spell's own level). 0 for cantrips.</summary>
@@ -328,6 +337,21 @@ public sealed record StatBlockAction
     /// </summary>
     public int? KillAtOrBelowHp { get; init; }
 
+    /// <summary>
+    /// Power Word Stun: a target with at most this many hit points gets <see cref="Condition"/> (the rest of the spell is
+    /// a save). Aimed like <see cref="KillAtOrBelowHp"/>. Null for everything else. Stage 3.
+    /// </summary>
+    public int? ConditionAtOrBelowHp { get; init; }
+
+    /// <summary>Counter kind: the DC a 2024 caster's Constitution save must meet. Null for everything else. Stage 3.</summary>
+    public int? CounterDc { get; init; }
+
+    /// <summary>Counter kind: the bonus on the 2014 ability check against a spell above level 3. Null for everything else. Stage 3.</summary>
+    public int? CounterCheckBonus { get; init; }
+
+    /// <summary>An action that needs the target to be grappled by the actor (2014 swallow). Null for everything else. Stage 3.</summary>
+    public bool? RequiresGrappledBy { get; init; }
+
     /// <summary>The data's text, for the combatant view.</summary>
     public required string Text { get; init; }
 
@@ -339,7 +363,11 @@ public sealed record StatBlockAction
 public sealed record DamageRoll(DamageFormula Dice, string? DamageType);
 
 /// <summary>A saving throw: the ability key, its DC and what a success does (<see cref="StatBlockValues.OnSuccess"/>).</summary>
-public sealed record SaveSpec(string Ability, int Dc, string OnSuccess);
+public sealed record SaveSpec(string Ability, int Dc, string OnSuccess)
+{
+    /// <summary>The target has Advantage on this save (Charm Person, Dominate: the first save only). Null means no. Stage 3.</summary>
+    public bool? Advantage { get; init; }
+}
 
 /// <summary>An area (<see cref="StatBlockValues.Shapes"/>) and its size in feet: a cone's length, a sphere's radius, a line's length.</summary>
 public sealed record AreaSpec(string Shape, int Size);
@@ -398,6 +426,18 @@ public sealed record ActionEffect
     /// this fight (see <see cref="StatBlockAction.ImmuneAfterSuccess"/>). Added in the Phase 5 fix round.
     /// </summary>
     public bool ImmuneAfterSuccess { get; init; }
+
+    /// <summary>A rider that applies on the creature's first turn only (a charge or pounce). Null means no. Stage 3.</summary>
+    public bool? Charge { get; init; }
+
+    /// <summary>The name of an action the creature makes after this rider lands (a pounce's bonus attack). Null for none. Stage 3.</summary>
+    public string? FollowUp { get; init; }
+
+    /// <summary>The attacker regains as many hit points as the damage taken (a drain). Null means no. Stage 3.</summary>
+    public bool? HealsSource { get; init; }
+
+    /// <summary>The damage type a <see cref="StatBlockValues.EffectKinds.MaxHpReduction"/> rider drains ("necrotic"). Null for other riders. Stage 3.</summary>
+    public string? DrainType { get; init; }
 }
 
 /// <summary>
@@ -422,6 +462,15 @@ public sealed record ConditionEffect
 
     /// <summary>Ongoing damage at the start of each of the target's turns while it lasts ("burning", swallowed).</summary>
     public IReadOnlyList<DamageRoll> OngoingDamage { get; init; } = [];
+
+    /// <summary>The condition ends when the target takes damage (2024 Sleep, Charm Person). Null means no. Stage 3.</summary>
+    public bool? EndsOnDamage { get; init; }
+
+    /// <summary>The target skips its turns while it holds this condition, without being Incapacitated (Fear, Dominate, Command). Null means no. Stage 3.</summary>
+    public bool? LosesTurns { get; init; }
+
+    /// <summary>A new save each time the target takes damage (Dominate). Null means no. Stage 3.</summary>
+    public bool? SaveOnDamage { get; init; }
 }
 
 /// <summary>

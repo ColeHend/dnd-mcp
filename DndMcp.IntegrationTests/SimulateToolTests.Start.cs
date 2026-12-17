@@ -31,12 +31,14 @@ public sealed partial class SimulateToolTests
         Assert.Contains("| Wounded ogre | enemy | monster 2024/monster/ogre | 11 | 30.0 |", text, StringComparison.Ordinal);
         // Stage 1, 1.4: the header's start line, under the meta line, says who starts how (no longer an assumption).
         Assert.Contains(
-            "seed 12*\nStarting state from the entries: Fighter at 20 of 44 HP; Cleric at 30 of 38 HP; Wizard at 5 of 27 HP, with uses left slot:3 0 → Fireball 0 uses; " +
+            "seed 12*\nStarting state from the entries: Fighter at 20 of 44 HP; Cleric at 30 of 38 HP; Wizard at 5 of 27 HP, with uses left slot:3 0; " +
             "Wounded ogre at 30 of 68 HP. Everyone else starts at full HP with every resource; HP at start and HP lost count from that start, and healing " +
             "can restore up to each maximum.\n\n### Per combatant",
             text, StringComparison.Ordinal);
         Assert.DoesNotContain(DndMcp.Domain.Simulation.SimulationReport.FreshStart, text, StringComparison.Ordinal);
-        Assert.Contains("- **Wizard**: Fireball 0.00", text, StringComparison.Ordinal);
+        // Stage 2 (WIRE X5): the slot key is the wizard's 3rd-level pool, which none of its slot spells may spend.
+        Assert.Contains("- **Wizard**: spell slots used 1st ", text, StringComparison.Ordinal);
+        Assert.Contains(", 3rd 0.00\n", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -54,13 +56,14 @@ public sealed partial class SimulateToolTests
     }
 
     [Fact]
-    public async Task CallTool_SlotKeysThatPayForOneUse_NameThatUseOnce()
+    public async Task CallTool_SlotKeys_AreThePoolsTheyName()
     {
-        // Check S-C8 (U_paladin): "slot:1 0 → Divine Smite 1 use, slot:2 0 → Divine Smite 1 use" read as two uses; the paladin
-        // has one, its free smite, whatever slots fund it.
+        // Check S-C8 (U_paladin): "slot:1 0 → Divine Smite 1 use, slot:2 0 → Divine Smite 1 use" read as two uses. Since
+        // Stage 2 (WIRE X5) the keys are the paladin's slot pools themselves, said as given (its free 2024 smite is no slot).
         var text = await Simulate("""{"party": [{"archetype": "paladin", "level": 5, "uses_left": {"slot:1": 0, "slot:2": 0}}], "enemies": [{"monster": "ogre"}], "iterations": 30, "seed": 1}""");
 
-        Assert.Contains("Starting state from the entries: Paladin with uses left slot:1 0, slot:2 0 → Divine Smite 1 use. ", text, StringComparison.Ordinal);
+        Assert.Contains("Starting state from the entries: Paladin with uses left slot:1 0, slot:2 0. ", text, StringComparison.Ordinal);
+        Assert.Contains("- **Paladin**: Lay on Hands 0.00 of 1 · spell slots used 1st 0.00, 2nd 0.00\n", text, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -69,7 +72,7 @@ public sealed partial class SimulateToolTests
     [InlineData("""{"archetype": "fighter", "level": 5, "count": 3, "current_hp": 20}""",
         "party item 1 (fighter): current_hp is one creature's, but count is 3; give that creature an entry of its own with count 1 (and the others another entry, count 2).")]
     [InlineData("""{"archetype": "wizard", "level": 5, "uses_left": {"3rd level slots": 0}}""",
-        "party item 1 (wizard): uses_left \"3rd level slots\" is none of its limited uses or spell slots; its keys are \"Fireball\" (2, paid from slot:3), \"slot:1\" (4), \"slot:2\" (3), \"slot:3\" (2).")]
+        "party item 1 (wizard): uses_left \"3rd level slots\" is none of its limited uses or spell slots; its keys are \"slot:1\" (4), \"slot:2\" (3), \"slot:3\" (2).")]
     [InlineData("""{"archetype": "fighter", "level": 5, "uses_left": {"Action Surge": 2}}""",
         "party item 1 (fighter): uses_left \"Action Surge\" is 2, but it has 1 use in a fresh fight; give 0 to 1.")]
     [InlineData("""{"archetype": "barbarian", "level": 5, "uses_left": {"Rage": 0}}""",
@@ -106,6 +109,7 @@ public sealed partial class SimulateToolTests
 
         Assert.Contains("\"slot:N\"", entry.GetProperty("uses_left").GetProperty("description").GetString()!, StringComparison.Ordinal);
         Assert.Contains("with count 1, current_hp, temp_hp, uses_left", tools.Single(t => t.Name == Tool).Description!, StringComparison.Ordinal);
-        Assert.True(JsonSerializer.Serialize(schema).Length < 24_000);
+        // The budget is the decoded measure a client reads (Stage 3 S1, S3-D1), as ServerSurfaceTests pins it.
+        Assert.True(ServerSurfaceTests.DecodedLength(schema) < 24_000);
     }
 }

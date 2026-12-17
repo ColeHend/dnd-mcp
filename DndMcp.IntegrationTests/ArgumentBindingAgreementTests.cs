@@ -262,6 +262,29 @@ public sealed class ArgumentBindingAgreementTests : IClassFixture<TestOnlyToolsS
         Assert.Matches("\\(drawn at random\\): pass \"seed\": \\d+ with", text);
     }
 
+    [Theory]
+    [InlineData("party")]
+    [InlineData("enemies")]
+    public async Task CallTool_BalanceSimulateFeatures_AMisspeltFieldNamesItsPathAndAGoodOneBindsAndApplies(string side)
+    {
+        // [CheckedField] (Stage 3, GUARD): features is published untyped, checked as FeatureSpec[] by the guard on party and,
+        // by SameShapeAs, on enemies. A misspelt field names its path; a well-formed feature binds and is applied (since the
+        // wave 1 merge, ARCH reads it), so the result differs from the call's without it.
+        string Call(string features) => side == "party"
+            ? $$"""{"party":{{Party[..^2]}},"features":{{features}}}],"enemies":[{"monster":"Goblin"}],"iterations":100,"seed":5}"""
+            : $$"""{"party":{{Party}},"enemies":[{"archetype":"fighter","level":3,"features":{{features}}}],"iterations":100,"seed":5}"""; // a monster's features come from its stat block (ARCH refuses them on a monster entry)
+        const string Bad = """[{"name":"X","modifiers":[{"kind":"to_hit","amount":1},{"kind":"damage","atack":"1d4"}]}]""";
+        const string Fine = """[{"name":"Keen Aim","modifiers":[{"kind":"to_hit","amount":1}]}]""";
+
+        var refused = _server.ErrorText(await _server.CallToolJsonAsync("balance_simulate", Call(Bad)));
+        var accepted = _server.SuccessText(await _server.CallToolJsonAsync("balance_simulate", Call(Fine)));
+        var without = _server.SuccessText(await _server.CallToolJsonAsync("balance_simulate", Call("[]")));
+
+        Assert.Contains($"argument '{side}' item 1 field 'features' item 1 field 'modifiers' item 2 has unknown field 'atack'", refused, StringComparison.Ordinal);
+        Assert.NotEqual(without, accepted);
+        Assert.Contains("Keen Aim", accepted, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task CallTool_BalanceSimulateQuotedNumbers_BindLikeNumbers()
     {

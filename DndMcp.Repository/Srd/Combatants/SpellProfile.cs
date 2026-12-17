@@ -81,6 +81,15 @@ public sealed record SpellProfile
     /// </summary>
     public int? KillAtOrBelowHp { get; init; }
 
+    /// <summary>Save spells: the target has Advantage on the first save (Charm Person, Dominate). Becomes <see cref="SaveSpec.Advantage"/>.</summary>
+    public bool SaveAdvantage { get; init; }
+
+    /// <summary>
+    /// Power Word Stun: a target with at most this many hit points gets <see cref="Condition"/>, the rest of the spell is
+    /// without effect. Becomes <see cref="StatBlockAction.ConditionAtOrBelowHp"/>.
+    /// </summary>
+    public int? ConditionAtOrBelowHp { get; init; }
+
     /// <summary>How a lingering effect is simplified; an <c>approximated</c> warning on every caster.</summary>
     public string? Approximation { get; init; }
 
@@ -105,16 +114,19 @@ public static class SpellProfileKinds
     public const string Heal = StatBlockValues.ActionKinds.Heal;
     public const string Parry = StatBlockValues.ActionKinds.Parry;
 
+    /// <summary>Counterspell: stops another creature's spell (a reaction; Stage 3).</summary>
+    public const string Counter = StatBlockValues.ActionKinds.Counter;
+
     /// <summary>No effect in a fight without a grid, light, travel or time (Detect Magic, Misty Step, Mage Armor already in AC).</summary>
     public const string NoCombatEffect = "no_combat_effect";
 
-    /// <summary>Changes a fight, but the simulator does not cast it (Counterspell, Mirror Image, Banishment): a warning on the caster.</summary>
+    /// <summary>Changes a fight, but the simulator does not cast it (Mirror Image, Banishment): a warning on the caster.</summary>
     public const string NotModelled = "not_modelled";
 
-    public static readonly IReadOnlyList<string> All = [Attack, Save, AutoHit, Heal, Parry, NoCombatEffect, NotModelled];
+    public static readonly IReadOnlyList<string> All = [Attack, Save, AutoHit, Heal, Parry, Counter, NoCombatEffect, NotModelled];
 
     /// <summary>The kinds the simulator casts, and so the kinds an overlay entry may give.</summary>
-    public static readonly IReadOnlyList<string> Combat = [Attack, Save, AutoHit, Heal, Parry];
+    public static readonly IReadOnlyList<string> Combat = [Attack, Save, AutoHit, Heal, Parry, Counter];
 }
 
 /// <summary>

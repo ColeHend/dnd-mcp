@@ -19,7 +19,9 @@ internal static class MartialArchetypes
     /// second Attack action's worth of attacks); Second Wind (1d10 + level, Bonus Action, self): 2014 once per short
     /// rest, 2024 two uses (three at 4, four at 10) per long rest. 2024: the greatsword's mastery is Graze. Str 17, Con 15
     /// → Str 20 by 6; ASIs 4, 6, 8, 12, 14, 16 (+19 in 2014). Heavy armour, no shield: chain mail 16, splint 17 from 5,
-    /// plate 18 from 11. Not modelled: Indomitable (a save reroll), 2024 Tactical Mind/Shift/Master and Studied Attacks.
+    /// plate 18 from 11. Indomitable from 9 (1/2/3 uses at 9/13/17; 2024 adds the fighter level to the reroll) is a
+    /// simulator trait (<see cref="MartialTraits"/>), spent on a failed save that matters. Not modelled: 2024 Tactical
+    /// Mind/Shift/Master and Studied Attacks.
     /// </summary>
     internal static ArchetypeDefinition Fighter(string edition)
     {
@@ -71,16 +73,19 @@ internal static class MartialArchetypes
                 },
             ],
             Routine = $"greatsword 2d6 with Great Weapon Fighting{(e2024 ? " and Graze" : string.Empty)}, 1/2/3/4 attacks at 1/5/11/20, " +
-                      "Action Surge from 2, Second Wind",
+                      "Action Surge from 2, Second Wind, Indomitable from 9",
             Notes =
             [
                 e2024
                     ? "Second Wind: 1d10 + level as a Bonus Action, 2 uses (3 at 4, 4 at 10) per long rest."
                     : "Second Wind: 1d10 + level as a Bonus Action, once per short rest.",
                 "Action Surge: one extra Attack action per short rest (two uses from 17).",
+                $"Indomitable: 1/2/3 uses at 9/13/17 reroll a failed save{(e2024 ? " with a bonus equal to the fighter level" : string.Empty)} " +
+                "when the failure matters (a condition, damage that would drop the fighter, or a save to end stunned, paralyzed, " +
+                "petrified, unconscious or incapacitated).",
                 e2024
-                    ? "Not modelled: Indomitable, Tactical Mind, Tactical Shift, Tactical Master, Studied Attacks."
-                    : "Not modelled: Indomitable.",
+                    ? "Not modelled: Tactical Mind, Tactical Shift, Tactical Master, Studied Attacks."
+                    : "Not modelled: Indomitable on death saves or on saves whose failure costs little.",
             ],
         };
     }
@@ -91,10 +96,13 @@ internal static class MartialArchetypes
     /// one at a time), giving Rage Damage +2/+3/+4 at 1/9/16 on every Strength attack and Resistance to bludgeoning,
     /// piercing and slashing (three resistance modifiers). 2014: Brutal Critical adds 1/2/3 greataxe dice to a crit at
     /// 9/13/17. 2024: the greataxe's mastery is Cleave. Unarmored Defense (10 + Dex + Con) until medium armour is better
-    /// (scale mail 15 at 5, half plate 16 at 11), no shield. Primal Champion at 20: Str and Con +4. <b>Reckless Attack
-    /// is left out</b>: its cost (attacks against the barbarian have Advantage) cannot be written in the DSL, and giving
-    /// the Advantage without the cost would flatter the party. Also not modelled: Danger Sense, Relentless Rage, Feral
-    /// Instinct, Rage's Strength-save Advantage, 2024 Brutal Strike (it needs Reckless Attack).
+    /// (scale mail 15 at 5, half plate 16 at 11), no shield. Primal Champion at 20: Str and Con +4. <b>Reckless Attack</b>
+    /// from 2 is a rate-1 DSL advantage source on the greataxe, so the closed form gives it every turn; the simulator's
+    /// martial traits (<see cref="MartialTraits"/>) decide each turn whether it pays, give attackers Advantage after a
+    /// reckless attack, gate the resistances on Rage, end Rage when the barbarian falls unconscious (2024 below 15: when it
+    /// is incapacitated) and add 2024 Brutal Strike from 9 (Sundering Blow from 13, Staggering Blow from 17), which the
+    /// closed form leaves out. Not modelled: Danger Sense, Relentless Rage, Feral Instinct, Rage's Strength-save
+    /// Advantage, Forceful Blow and Hamstring Blow (they need a grid).
     /// </summary>
     internal static ArchetypeDefinition Barbarian(string edition)
     {
@@ -110,12 +118,17 @@ internal static class MartialArchetypes
                 Setup = V.Setup.BonusAction,
             },
         };
-        modifiers.AddRange(new[] { "bludgeoning", "piercing", "slashing" }.Select(type => new ModifierSpec
+        // Always-on in the DSL; the simulator gates them on Rage's setup (MartialTraits.Rage, C06).
+        modifiers.AddRange(MartialTraits.RageTypes.Select(type => new ModifierSpec
         {
             Kind = V.Kinds.Resistance,
             Name = $"Rage ({type})",
             Type = type,
         }));
+
+        // Rate 1, so the closed form gives every greataxe attack Advantage; the simulator's policy turns it off on a turn
+        // when the enemies' Advantage would cost more (MartialTraits.RecklessSource).
+        modifiers.Add(new ModifierSpec { Kind = V.Kinds.Advantage, Name = MartialTraits.RecklessAttack, Attacks = Both("Greataxe"), FromLevel = 2 });
         if (!e2024)
         {
             modifiers.Add(new ModifierSpec
@@ -145,13 +158,25 @@ internal static class MartialArchetypes
                 mastery: e2024 ? V.Masteries.Cleave : null),
             Modifiers = modifiers,
             Routine = $"greataxe 1d12{(e2024 ? " with Cleave" : string.Empty)}, Extra Attack at 5, raging every fight " +
-                      $"(+2/+3/+4 damage at 1/9/16, resistance to bludgeoning, piercing, slashing){(e2024 ? string.Empty : ", Brutal Critical from 9")}",
+                      "(+2/+3/+4 damage at 1/9/16, resistance to bludgeoning, piercing, slashing while raging, from its first turn), " +
+                      $"Reckless Attack when it pays (from 2){(e2024 ? ", Brutal Strike from 9" : ", Brutal Critical from 9")}",
             Notes =
             [
-                "Rage: entered with the Bonus Action in round 1 and kept all fight (one Rage per fight; uses are not tracked).",
-                "Reckless Attack is left out: the DSL cannot give its cost (enemies' Advantage against the barbarian).",
+                "Rage: entered with the Bonus Action on its first turn (one Rage per fight; uses are not tracked). Its resistances work " +
+                $"only while raging (from its first turn); Rage ends when the barbarian falls unconscious{(e2024 ? " (below 15: when it is incapacitated)" : string.Empty)} " +
+                "and is entered again on its next turn.",
+                "Reckless Attack: used on a turn when its Advantage is worth more than the Advantage enemies that can reach the barbarian " +
+                "gain against it until its next turn (expected damage).",
+                .. e2024
+                    ? (IEnumerable<string>)
+                    [
+                        "Brutal Strike: on a reckless turn, one attack forgoes Advantage for +1d10 (2d10 from 17) when that pays; " +
+                        "Sundering Blow from 13 (the next attack on the target by another creature gets +5), Staggering Blow too from 17 " +
+                        "(Disadvantage on its next save).",
+                    ]
+                    : [],
                 e2024
-                    ? "Not modelled: Danger Sense, Relentless Rage, Feral Instinct, Rage's Strength-save Advantage, Brutal Strike."
+                    ? "Not modelled: Danger Sense, Relentless Rage, Feral Instinct, Rage's Strength-save Advantage, Forceful Blow, Hamstring Blow."
                     : "Not modelled: Danger Sense, Relentless Rage, Feral Instinct, Rage's Strength-save Advantage.",
             ],
         };
@@ -159,13 +184,14 @@ internal static class MartialArchetypes
 
     /// <summary>
     /// <b>Paladin</b>: a longsword (1d8 slashing) and a shield with the Dueling style (+2 damage from 2, when the fighting
-    /// style is gained), Extra Attack at 5. Divine Smite from 2 as a 2d8 radiant rider using a 1st-level slot's dice (no
-    /// upcasting): 2014 on any melee hit (every_hit, spent while slots last), 2024 the spell — once per turn, cast with the
-    /// Bonus Action right after a hit — with one free cast a day (Paladin's Smite). Its uses are every spell slot (the
-    /// archetype casts nothing else). Improved Divine Smite / Radiant Strikes (+1d8 radiant per melee hit) at 11. Lay on
+    /// style is gained), Extra Attack at 5. Divine Smite from 2, 2d8 radiant +1d8 a slot level above 1st, from the
+    /// half-caster slot pools (<see cref="SlotPlans"/>): the lowest slot whose dice kill the target, else the highest
+    /// (2014: up to 4th, the 5d8 cap). 2014 on any melee hit while slots last (a feature, not a spell); 2024 the spell —
+    /// once per turn, cast with the Bonus Action right after a hit — with one free cast a day (Paladin's Smite). The
+    /// archetype casts nothing else. Improved Divine Smite / Radiant Strikes (+1d8 radiant per melee hit) at 11. Lay on
     /// Hands: the whole pool (5 × level) on one creature, 2014 an Action, 2024 a Bonus Action, once a day. 2024: Sap
     /// mastery. Heavy armour and shield: 18, 19 at 5, 20 at 11. Aura of Protection (from 6) adds the Cha modifier (min 1)
-    /// to the paladin's OWN saves; the allies' share is not modelled. Str 17, Cha 15, Con 13 → Str 20 by 8, Cha 20 by 16
+    /// to the paladin's own saves and, through <see cref="AllyBuffs"/>, to its line's (everyone's from 18). Str 17, Cha 15, Con 13 → Str 20 by 8, Cha 20 by 16
     /// (2014: Con 15 at 19). Cha before Con because the 2024 paladin's primary abilities are Strength and Charisma and
     /// the aura is the defence a fight against save effects measures: +3 at 6, +4 at 12, +5 at 16 (Con first would leave
     /// Cha 13 and the aura +1 at every level). The price is hit points: Con +1 per level (2014: +2 from 19), where Con
@@ -223,25 +249,27 @@ internal static class MartialArchetypes
                     Resource = Resource(Lv.Of(1), V.Rests.LongRest),
                 },
             ],
-            SlotFunded = [new SlotFundedUse(smite.Name!, 1, OrHigher: true, ExtraUses: e2024 ? 1 : 0)],
-            Routine = "longsword 1d8 and shield with Dueling from 2, Extra Attack at 5, Divine Smite 2d8 from 2 " +
-                      $"({(e2024 ? "once per turn with the Bonus Action" : "on any hit")}), +1d8 radiant per hit from 11, Lay on Hands",
+            Routine = "longsword 1d8 and shield with Dueling from 2, Extra Attack at 5, Divine Smite from 2 " +
+                      $"({(e2024 ? "once per turn with the Bonus Action, a free cast then slots" : "on any hit")}; the lowest slot that kills, else the highest" +
+                      $"{(e2024 ? string.Empty : " up to 4th")}), +1d8 radiant per hit from 11, Lay on Hands",
             Notes =
             [
                 e2024
-                    ? "Divine Smite: the 2024 spell (Bonus Action after a hit, once per turn), 2d8 per cast (no upcasting); uses = every spell slot + the free cast."
-                    : "Divine Smite: 2d8 radiant on any melee hit while slots last (no upcasting); uses = every spell slot.",
+                    ? "Divine Smite: the 2024 spell (Bonus Action after a hit, once per turn): one free cast, then a slot; 2d8 radiant, +1d8 a slot level above 1st."
+                    : "Divine Smite: on any melee hit while slots last; 2d8 radiant, +1d8 a slot level above 1st, to 5d8 at a 4th-level slot.",
                 "Lay on Hands: the whole pool (5 x level) in one use.",
-                "Aura of Protection: the Cha modifier (min 1) on the paladin's own saves from 6; allies' aura bonus not modelled.",
-                "Not modelled: other spells, Channel Divinity, Aura of Courage, Divine Health.",
+                "Aura of Protection from 6: + Cha modifier (min 1) to saves for the paladin and its own line (front or back), everyone from 18; " +
+                "a paladin keeps its own aura even beside a stronger one.",
+                "Not modelled: other spells, Channel Divinity, Aura of Courage, Divine Health, Aura of Protection on death saves.",
             ],
         };
     }
 
     /// <summary>
     /// <b>Ranger</b>: a longbow (1d8 piercing, Dex) with Archery (+2 to hit from 2), Extra Attack at 5, and Hunter's Mark
-    /// (+1d6 on every hit, Concentration) cast with the Bonus Action in round 1 (a setup cost; one cast per fight): 2014
-    /// from 2 (a spell slot), the weapon's damage type; 2024 from 1 (Favored Enemy's free casts), Force, a d10 at 20 (Foe
+    /// (+1d6 on every hit, Concentration) cast with the Bonus Action in round 1 (a setup cost), again if Concentration is
+    /// lost: 2014 from 2 (the lowest slot), the weapon's damage type; 2024 from 1 (Favored Enemy's free casts, then the
+    /// lowest slot; <see cref="SlotPlans"/>), Force, a d10 at 20 (Foe
     /// Slayer), and Advantage on every attack from 17 (Precise Hunter: the mark is up from the first attack). 2024: the
     /// longbow's mastery is Slow (no effect without a grid). Dex 17, Con 15, Wis 13. Armour: 2014 scale mail (16), 2024
     /// studded leather; then the best light or medium armour of the tier, no shield. Not modelled: other spells, Favored
@@ -285,12 +313,12 @@ internal static class MartialArchetypes
                 "Longbow", "1d8", "piercing", V.Abilities.Dex, [V.Properties.Ranged, V.Properties.Heavy, V.Properties.TwoHanded], Attacks,
                 mastery: e2024 ? V.Masteries.Slow : null),
             Modifiers = modifiers,
-            // 2014 casts Hunter's Mark from a spell slot; 2024's Favored Enemy casts it free (uses the tracker does not count).
-            SlotCast = e2024 ? [] : [new SlotCastSpell("Hunter's Mark", 1)],
-            Routine = $"longbow 1d8 with Archery from 2, Extra Attack at 5, Hunter's Mark from {(e2024 ? "1 (d10 at 20, Advantage from 17)" : "2")}",
+            Routine = $"longbow 1d8 with Archery from 2, Extra Attack at 5, Hunter's Mark from {(e2024 ? "1 (free casts, then the lowest slot; d10 at 20, Advantage from 17)" : "2 (lowest slot)")}",
             Notes =
             [
-                "Hunter's Mark: cast with the Bonus Action in round 1, kept all fight (Concentration).",
+                e2024
+                    ? "Hunter's Mark: cast with the Bonus Action in round 1, kept all fight (Concentration); Favored Enemy's free casts first, then the lowest slot."
+                    : "Hunter's Mark: cast with the Bonus Action in round 1 from the lowest slot, kept all fight (Concentration).",
                 e2024
                     ? "Not modelled: other spells, Deft Explorer, Roving, Tireless, Relentless Hunter, Nature's Veil, Feral Senses."
                     : "Not modelled: other spells, Favored Enemy, Natural Explorer, Primeval Awareness, Vanish, Feral Senses, Foe Slayer.",
@@ -305,8 +333,9 @@ internal static class MartialArchetypes
     /// shortsword (Vex) and a scimitar made as part of the Attack action through Nick (so the offhand attack costs no
     /// Bonus Action), and Steady Aim from 3 (Bonus Action: Advantage on the turn's first attack; the rogue does not move).
     /// Dex 17, Con 15, Wis 13; ASIs 4, 8, 10, 12, 16 (+19 in 2014). Leather armour, studded leather from 5. Slippery
-    /// Mind at 15 adds Wis saves (2024: Wis and Cha). Not modelled: Cunning Action, Uncanny Dodge, Evasion (the DSL
-    /// has no defensive reactions or Evasion), 2024 Cunning Strike.
+    /// Mind at 15 adds Wis saves (2024: Wis and Cha). Uncanny Dodge from 5 and Evasion from 7 are simulator traits
+    /// (<see cref="MartialTraits"/>; the DSL has no defensive reactions or Evasion). Not modelled: Cunning Action, 2024
+    /// Cunning Strike.
     /// </summary>
     internal static ArchetypeDefinition Rogue(string edition)
     {
@@ -355,21 +384,27 @@ internal static class MartialArchetypes
             LaterSaveProficiencies = level => level < 15 ? [] : e2024 ? [V.Abilities.Wis, V.Abilities.Cha] : [V.Abilities.Wis],
             Attacks = attacks,
             Modifiers = modifiers,
-            Routine = e2024
+            Routine = (e2024
                 ? "shortsword (Vex) and scimitar (Nick) in the Attack action, Sneak Attack 1d6 per two levels (an ally always beside the target), Steady Aim from 3"
-                : "shortsword and offhand shortsword (Bonus Action), Sneak Attack 1d6 per two levels (an ally always beside the target)",
+                : "shortsword and offhand shortsword (Bonus Action), Sneak Attack 1d6 per two levels (an ally always beside the target)") +
+                ", Uncanny Dodge from 5, Evasion from 7",
             Notes =
             [
                 "Sneak Attack: on the first hit each turn, assuming an ally is always beside the target.",
                 e2024
                     ? "Steady Aim: Advantage on the first attack of every turn from 3 (the rogue stays put)."
                     : "No Advantage source: hiding in combat is left to the table.",
+                "Uncanny Dodge: its reaction halves the first hit it takes after each of its turns, when it can see the attacker " +
+                "and is not incapacitated or surprised.",
                 e2024
-                    ? "Not modelled: Cunning Action, Cunning Strike, Uncanny Dodge, Evasion, Elusive, Stroke of Luck."
-                    : "Not modelled: Cunning Action, Uncanny Dodge, Evasion, Elusive, Stroke of Luck.",
+                    ? "Not modelled: Cunning Action, Cunning Strike, Elusive, Stroke of Luck."
+                    : "Not modelled: Cunning Action, Elusive, Stroke of Luck.",
             ],
         };
     }
+
+    /// <summary>The 2014 monk's attack from level 6 (magical through Ki-Empowered Strikes; lane ANTI reads the name, A2.6).</summary>
+    internal const string KiEmpoweredStrike = "Ki-Empowered Strike";
 
     /// <summary>
     /// <b>Monk</b>: Unarmed Strikes with the Martial Arts die (2014 d4/d6/d8/d10, 2024 d6/d8/d10/d12 at 1/5/11/17, Dex),
@@ -380,7 +415,9 @@ internal static class MartialArchetypes
     /// rest to Flurry. At 6 the strikes become magical (2014 Ki-Empowered Strikes) or Force (2024 Empowered Strikes), so
     /// the strike is two attacks split at 6 (as the +1 weapons split at 11). Unarmored Defense (10 + Dex + Wis); Dex 17,
     /// Wis 15, Con 13; 2024 Body and Mind at 20: Dex and Wis +4. All saves proficient from 14 (Diamond Soul /
-    /// Disciplined Survivor). Not modelled: Deflect Missiles/Attacks, Evasion, Patient Defense, Step of the Wind, 2014
+    /// Disciplined Survivor). Evasion from 7 and Deflect Attacks (2024, from 3; any damage type from 13) or Deflect Missiles
+    /// (2014, ranged weapon attacks) are simulator traits (<see cref="MartialTraits"/>; the 2024 redirect and the 2014
+    /// catch-and-throw are not modelled). Not modelled: Patient Defense, Step of the Wind, 2014
     /// every-hit Stunning Strike attempts (the archetype tries once a turn), 2024 Stunning Strike's rider on a success.
     /// </summary>
     internal static ArchetypeDefinition Monk(string edition)
@@ -388,7 +425,7 @@ internal static class MartialArchetypes
         var e2024 = edition == V.Editions.E2024;
         const int EmpoweredLevel = 6;
         const string Strike = "Unarmed Strike";
-        var empowered = e2024 ? "Empowered Strike" : "Ki-Empowered Strike";
+        var empowered = e2024 ? "Empowered Strike" : KiEmpoweredStrike;
         string MartialArts(int level) => (e2024, level) switch
         {
             (true, < 5) => "1d6",
@@ -480,7 +517,8 @@ internal static class MartialArchetypes
             Attacks = attacks,
             Modifiers = modifiers,
             Routine = $"Unarmed Strikes with the Martial Arts die ({(e2024 ? "d6-d12" : "d4-d10")}), Extra Attack at 5, a Bonus Action " +
-                      $"strike or Flurry of Blows, Stunning Strike from 5, {(e2024 ? "Force" : "magical")} strikes from 6",
+                      $"strike or Flurry of Blows, Stunning Strike from 5, {(e2024 ? "Force" : "magical")} strikes from 6, Evasion from 7, " +
+                      (e2024 ? "Deflect Attacks from 3 (any damage type from 13)" : "Deflect Missiles from 3 (ranged weapon attacks)"),
             Notes =
             [
                 "Ki/Focus Points (= level from 2) are split: from 5 half go to Stunning Strike (once a turn), the rest to Flurry of Blows.",
@@ -488,8 +526,8 @@ internal static class MartialArchetypes
                     ? "Stunning Strike: stunned until the start of the monk's next turn; the rider on a successful save is not modelled."
                     : "Stunning Strike: tried once a turn (the rules allow every hit), stunned until the end of the monk's next turn.",
                 e2024
-                    ? "Not modelled: Deflect Attacks/Energy, Evasion, Patient Defense, Step of the Wind, Uncanny Metabolism, Self-Restoration, Superior Defense."
-                    : "Not modelled: Deflect Missiles, Evasion, Patient Defense, Step of the Wind, Stillness of Mind, Empty Body.",
+                    ? "Not modelled: Patient Defense, Step of the Wind, Uncanny Metabolism, Self-Restoration, Superior Defense."
+                    : "Not modelled: Patient Defense, Step of the Wind, Stillness of Mind, Empty Body.",
             ],
         };
     }

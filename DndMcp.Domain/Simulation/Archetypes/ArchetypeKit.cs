@@ -160,6 +160,21 @@ internal sealed class AbilityTrack
         return new AbilityTrack(order, asiLevels, scores, capstone);
     }
 
+    /// <summary>
+    /// The track with every score at <paramref name="level"/> set to <paramref name="merged"/> (a feature's abilities laid
+    /// over the archetype's): HP and AC are derived for that one level, so no other level changes.
+    /// </summary>
+    public AbilityTrack Override(int level, ResolvedAbilities merged)
+    {
+        var scores = _scores.ToDictionary(p => p.Key, p => (int[])p.Value.Clone());
+        foreach (var ability in V.Abilities.All)
+        {
+            scores[ability][level - 1] = merged.Score(ability);
+        }
+
+        return new AbilityTrack(Order, AsiLevels, scores, Capstone);
+    }
+
     public int Score(string ability, int level) => _scores[ability][level - 1];
 
     public int Modifier(string ability, int level) => DslLimits.AbilityModifier(Score(ability, level));
@@ -265,7 +280,9 @@ internal sealed record Armor(string Name, int Base, int? DexCap, ArmorWeight Wei
 
     public static readonly IReadOnlyList<Armor> All = [Leather, StuddedLeather, Hide, ChainShirt, ScaleMail, Breastplate, HalfPlate, ChainMail, Splint, Plate];
 
-    public int ArmorClass(int dexModifier) => Base + (DexCap is { } cap ? Math.Min(cap, dexModifier) : dexModifier);
+    // Heavy armour (cap 0) takes no Dex modifier at all, a negative one included: only a feature's ability scores can make an
+    // archetype's Dex low (Stage 3, C4); the archetypes' own are never below 10.
+    public int ArmorClass(int dexModifier) => Base + (DexCap is { } cap ? (cap == 0 ? 0 : Math.Min(cap, dexModifier)) : dexModifier);
 }
 
 /// <summary>

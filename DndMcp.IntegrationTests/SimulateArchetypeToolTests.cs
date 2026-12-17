@@ -66,8 +66,9 @@ public sealed class SimulateArchetypeToolTests : IClassFixture<McpServerHarness>
     public async Task CallTool_IronGolemAtLevel10_CaveatsSitUnderTheHeadline()
     {
         // Contract Stage 1, 1.3, main/golem.jsonl's call: at level 10 the fighter and rogue deal 0 damage to the golem
-        // (immune to nonmagical weapons) and the party wins 12%; one level later, with +1 weapons, 100%. The result must say
-        // so where a model reads before it quotes "12%", not only in a per-member assumption at the end.
+        // (immune to nonmagical weapons) and the party won 12% (about 97% since the casters' slot plans, lane WIRE); one level
+        // later, with +1 weapons, 100%. The result must say so where a model reads before it quotes a figure, not only in a
+        // per-member assumption at the end.
         var text = await SimulateToolTests.SimulateAsync(_server, """
             {"party": [{"archetype": "fighter", "level": 10}, {"archetype": "wizard", "level": 10}, {"archetype": "cleric", "level": 10}, {"archetype": "rogue", "level": 10}],
              "enemies": [{"monster": "2014/monster/iron-golem"}], "seed": 7, "iterations": 1000}
@@ -75,21 +76,24 @@ public sealed class SimulateArchetypeToolTests : IClassFixture<McpServerHarness>
 
         var head = text[..text.IndexOf("\n\n*2024 rules", StringComparison.Ordinal)];
         Assert.EndsWith(
-            "\nCaveat: Fighter, Rogue: no damage to Iron Golem (immune to nonmagical weapons; archetypes get a +1 weapon at level 11).\n" +
-            "Caveat: Wizard: only Acid Splash hurts Iron Golem (immune to fire).\n" +
-            "Caveat: casters stop at 3rd-level spells and never upcast (Wizard, Cleric): treat the win rate as a floor.",
+            "\nCaveat: Fighter, Rogue: no damage to Iron Golem (immune to nonmagical weapons; archetypes get a +1 weapon at level 11, or set magic_weapons to \"+1\").",
             head, StringComparison.Ordinal);
-        Assert.Contains("90th percentile", head.Split('\n')[^4], StringComparison.Ordinal); // directly under the Rounds line
+        // Directly under the Rounds line and the sensitivity line (Stage 2 item 2.8), which sits between them.
+        // (The wizard's "only Acid Splash" line is gone: its slot spells hurt the golem, lane WIRE X4.)
+        Assert.StartsWith("With enemies on focus fire (the same fights): the party wins ", head.Split('\n')[^2], StringComparison.Ordinal);
+        Assert.Contains("90th percentile", head.Split('\n')[^3], StringComparison.Ordinal);
     }
 
     [Theory]
     // P01 / P13 (four level 5 characters against two owlbears) sits where the simulator is believable: no caveat. The
-    // lane D cells outside that range carry one: tier 3 casters, a cantrip-only wizard at 3 in a horde, a red dragon.
+    // lane D cells outside that range carry one: a horde at 3. Since the casters' slot plans (lane WIRE X4) the
+    // cantrip-only, "casters stop at 3rd-level spells" and the wizard's "only Acid Splash" against a red dragon are gone.
     [InlineData("""[{"monster": "owlbear", "count": 2}]""", 5, null)]
-    [InlineData("""[{"monster": "goblin warrior", "count": 12}]""", 3, "Caveat: wizards, sorcerers and druids deal damage only with cantrips before level 5 (Wizard)")]
     [InlineData("""[{"monster": "goblin warrior", "count": 12}]""", 3, "Caveat: 12 enemies against 4 party members: many-enemy fights come out harsher")]
-    [InlineData("""[{"monster": "young red dragon"}]""", 8, "Caveat: Wizard: only Acid Splash hurts Young Red Dragon (immune to fire).")]
-    [InlineData("""[{"monster": "adult red dragon"}]""", 15, "Caveat: casters stop at 3rd-level spells and never upcast (Cleric, Wizard)")]
+    // Exactly 2 per member since lane CAL's C6 (the calibration battery's level 3 High group: 81% party defeat, High by XP).
+    [InlineData("""[{"monster": "bugbear warrior", "count": 8}]""", 3, "Caveat: 8 enemies against 4 party members: many-enemy fights come out harsher")]
+    [InlineData("""[{"monster": "young red dragon"}]""", 8, null)]
+    [InlineData("""[{"monster": "adult red dragon"}]""", 15, null)]
     public async Task CallTool_MixedParty_CarriesTheCaveatsItsFightCalls(string enemies, int level, string? caveat)
     {
         var party = string.Join(", ", new[] { "fighter", "cleric", "wizard", "rogue" }.Select(a => $$"""{"archetype": "{{a}}", "level": {{level}}}"""));

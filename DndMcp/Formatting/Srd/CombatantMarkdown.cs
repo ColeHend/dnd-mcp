@@ -170,6 +170,10 @@ internal static class CombatantMarkdown
             $"when it dies: {SaveText(trait.Save)}{AreaText(trait.Area, 0)}" +
             (trait.Damage.Count > 0 ? $", {Rolls(trait.Damage)} on a failure{OnSuccess(trait.Save)}" : string.Empty) +
             (trait.Condition is { } condition ? $"; {ConditionText(condition)} on a failure" : string.Empty) + ".",
+        K.TraitKinds.AbsorbDamage => $"{CapitalizeFirst(string.Join(" and ", trait.DamageTypes))} damage heals it instead of harming it.",
+        K.TraitKinds.SpellImmunity => $"Spells of level {Number(trait.Amount ?? 0)} or lower do not affect it.",
+        K.TraitKinds.GreaterMagicResistance => "It succeeds on every save against a spell or magical effect, and spell attack rolls miss it.",
+        K.TraitKinds.Charge => "Its charge rider is on its attack: applied on its first turn only.",
         K.TraitKinds.NoCombatEffect => NoCombatEffect(trait, block),
         K.TraitKinds.NotModelled => NotSimulated(trait.Name, block),
         _ => "—",
@@ -264,6 +268,9 @@ internal static class CombatantMarkdown
         K.ActionKinds.UseActions =>
             "uses " + string.Join(", ", action.Uses.Select(u => u.Count == 1 ? u.ActionName : $"{u.ActionName} ×{Number(u.Count)}")) + ".",
         K.ActionKinds.NotModelled => NotSimulated(action.Name, block),
+        K.ActionKinds.Counter => block.Edition == "2014"
+            ? $"Counterspell (reaction): stops a spell; 2014: level 3 or lower outright, higher on a check at {Signed(action.CounterCheckBonus ?? 0)} against DC 10 + its level."
+            : $"Counterspell (reaction): stops a spell; 2024: the caster makes a Con save against DC {Number(action.CounterDc ?? 0)}.",
         _ => action.Kind,
     };
 
@@ -350,7 +357,7 @@ internal static class CombatantMarkdown
     private static string OnHitText(ActionEffect effect)
     {
         var size = effect.MaxSize is { } max ? $" ({max} or smaller)" : string.Empty;
-        return effect.Kind switch
+        var text = effect.Kind switch
         {
             K.EffectKinds.Damage => $"plus {Rolls(effect.Damage)}",
             K.EffectKinds.Save =>
@@ -364,8 +371,13 @@ internal static class CombatantMarkdown
                 (effect.ImmuneAfterSuccess ? "; the target is immune for the rest of the fight after a successful save" : string.Empty),
             K.EffectKinds.Condition =>
                 $"on a hit the target is {(effect.Condition is { } condition ? ConditionsText(condition, effect.ExtraConditions) : "affected")}{size}",
+            K.EffectKinds.MaxHpReduction =>
+                $"its hit point maximum drops by the {(effect.DrainType is { } drain ? drain + " " : string.Empty)}damage taken" +
+                (effect.Save is { } drainSave ? $" unless it succeeds on a DC {Number(drainSave.Dc)} {Title(drainSave.Ability)} save" : string.Empty) +
+                (effect.HealsSource == true ? "; the attacker regains as many HP" : string.Empty),
             _ => effect.Kind,
         };
+        return effect.Charge == true ? "on a charge (first turn only): " + text : text;
     }
 
     private static string SaveActionText(StatBlockAction action)
@@ -383,6 +395,9 @@ internal static class CombatantMarkdown
         {
             parts.Add(ConditionsText(condition, action.ExtraConditions) + " on a failure");
         }
+
+        // A save action's on-hit effects (FEAT-PIN Q1: the wight's, vampires' and succubi's hit point maximum drain).
+        parts.AddRange(action.OnHit.Select(OnHitText));
 
         return $"{SaveText(action.Save)}, {who}: {(parts.Count > 0 ? string.Join("; ", parts) : "no effect the simulator reads")}{Magical(action)}.";
     }
@@ -471,14 +486,14 @@ internal static class CombatantMarkdown
         K.UsageKinds.PerDay => $"{Number(usage.Uses ?? 1)}/day",
         K.UsageKinds.Pool => usage.Pool is { } slot && slot.StartsWith("slot:", StringComparison.Ordinal) &&
                              int.TryParse(slot.AsSpan(5), NumberStyles.None, Invariant, out var level)
-            ? $"a {Ordinal(level)}-level slot"
+            ? $"{(level is 8 or 11 or 18 ? "an" : "a")} {Ordinal(level)}-level slot"
             : $"pool {usage.Pool}",
         _ => null,
     };
 
     // "Dex save DC 21".
     private static string SaveText(SaveSpec? save) =>
-        save is null ? "a save" : $"{Title(save.Ability)} save DC {Number(save.Dc)}";
+        save is null ? "a save" : $"{Title(save.Ability)} save DC {Number(save.Dc)}{(save.Advantage == true ? " (with Advantage)" : string.Empty)}";
 
     private static string SaveSuffix(SaveSpec? save) =>
         save is null ? string.Empty : $" ({SaveText(save)}{OnSuccess(save).Replace(", ", "; ", StringComparison.Ordinal)})";
@@ -521,7 +536,10 @@ internal static class CombatantMarkdown
             _ => condition.Duration,
         };
         var ongoing = condition.OngoingDamage.Count > 0 ? $", taking {Rolls(condition.OngoingDamage)} at the start of each of its turns" : string.Empty;
-        return $"{condition.Condition} ({duration}{ongoing})";
+        return $"{condition.Condition} ({duration}{ongoing})" +
+               (condition.EndsOnDamage == true ? " (ends if it takes damage)" : string.Empty) +
+               (condition.LosesTurns == true ? " (it loses its turns)" : string.Empty) +
+               (condition.SaveOnDamage == true ? " (a new save each time it takes damage)" : string.Empty);
     }
 
     /// <summary>"2d10+8 piercing + 2d6 fire (avg 26)": every roll with its type, and the total average.</summary>
@@ -543,6 +561,8 @@ internal static class CombatantMarkdown
     /// <summary>A formula's expected value: each die's (sides + 1) ÷ 2, plus the flat part.</summary>
     internal static double Mean(DamageFormula formula) =>
         formula.Dice.Sum(d => (d.Negative ? -1 : 1) * d.Count * (d.Sides + 1) / 2.0) + formula.Flat;
+
+    private static string CapitalizeFirst(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     private static string Title(string ability) => ability.Length == 0 ? ability : char.ToUpperInvariant(ability[0]) + ability[1..];
 

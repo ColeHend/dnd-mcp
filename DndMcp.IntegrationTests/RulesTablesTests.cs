@@ -114,7 +114,7 @@ public sealed class RulesTablesTests : IClassFixture<McpServerHarness>
     [InlineData("aoe-targets", "| Lightning Bolt | 100-ft line | 4 |")]
     [InlineData("aoe-targets", "| Cone of Cold | 60-ft cone | 6 |")]
     // MonsterStatsEmpirical's pinned medians beside the DMG row (both editions have 41-42 CR 2 monsters).
-    [InlineData("monster-stats-by-cr-empirical", "| 2 | 41 | 13 | 45 | +5 | 12 (14) | +0.50 | 42 | 13 | 45 | +5 | 12 (16) | +0.67 | 13 | 86–100 | +3 | 13 |")]
+    [InlineData("monster-stats-by-cr-empirical", "| 2 | 41 | 13 | 45 | +5 | 12 (19) | +0.50 | 42 | 13 | 45 | +5 | 12 (16) | +0.67 | 13 | 86–100 | +3 | 13 |")]
     // CR 19: one monster per edition, neither with a save DC.
     [InlineData("monster-stats-by-cr-empirical", "| 19 | 1 | 19 | 262 | +14 | — | +9.00 | 1 | 19 | 287 | +14 | — | +7.00 | 19 | 341–355 | +10 | 19 |")]
     // CR 18: no SRD monster in either edition, so every value is interpolated and marked, with no count.

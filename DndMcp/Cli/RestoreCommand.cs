@@ -63,6 +63,12 @@ internal static class RestoreCommand
             error.WriteLine($"warning: {warning}");
         }
 
+        if (serverOptions.CampaignWriteRefusal() is { } refusal)
+        {
+            // Restore replaces the file, so it is a write: the same refusal as the campaign tools give.
+            return Fail(error, refusal);
+        }
+
         string databasePath;
         try
         {

@@ -78,7 +78,7 @@ public sealed class CampaignService : IDisposable
                             $"or DND_MCP_DB set. Set DND_MCP_DATA_DIR to an absolute directory. ({ex.Message})");
                     }
 
-                    _database = new CampaignDatabase(path, _options.Time, _databaseLogger);
+                    _database = new CampaignDatabase(path, _options.Time, _databaseLogger, _options.CampaignWriteRefusal());
                 }
 
                 return _database;
@@ -114,6 +114,12 @@ public sealed class CampaignService : IDisposable
 
         return CampaignDatabase.TryMapUnavailable(exception, database.Path, out unavailable);
     }
+
+    /// <summary>
+    /// Why campaign writes are refused (an ignored <c>DND_MCP_DATA_DIR</c> or <c>DND_MCP_DB</c>), or null. For notes on
+    /// results that read campaigns.
+    /// </summary>
+    public string? WriteRefusal => _options.CampaignWriteRefusal();
 
     /// <summary>The write and campaign services over <see cref="Database"/>.</summary>
     public CampaignStore Store => new(Database);

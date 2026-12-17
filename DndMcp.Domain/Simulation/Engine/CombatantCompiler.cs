@@ -1,6 +1,7 @@
 using DndMcp.Domain.Dice;
 using DndMcp.Domain.Dpr;
 using DndMcp.Domain.Features;
+using DndMcp.Domain.Simulation.Archetypes;
 using V = DndMcp.Domain.Features.DslValues;
 using K = DndMcp.Domain.Simulation.StatBlockValues;
 
@@ -21,7 +22,7 @@ namespace DndMcp.Domain.Simulation;
 /// save effects and so on directly, with the per-attack indexes and resource slots precomputed here.
 /// </para>
 /// </summary>
-internal static class CombatantCompiler
+internal static partial class CombatantCompiler
 {
     /// <param name="lair">The fight is in a lair (<see cref="SimulationSpec.Lair"/>): the in-lair legendary action and Legendary Resistance counts where the block has them.</param>
     public static CombatantTemplate FromStatBlock(StatBlock block, CombatantSpec spec, int id, int side, string label, bool rollHp, bool lair = false)
@@ -135,6 +136,7 @@ internal static class CombatantCompiler
         StatBlockTrait? Trait(string kind) => traits.FirstOrDefault(t => t.Kind == kind);
         var regeneration = Trait(K.TraitKinds.Regeneration);
         var hasMelee = all.Any(a => a.IsAttack && a.Melee);
+        var absorb = Trait(K.TraitKinds.AbsorbDamage);
         var saves = V.Abilities.All.Select(a => spec.Saves?.Get(a) ?? (block.SaveBonuses.TryGetValue(a, out var b) ? b : block.Modifier(a))).ToArray();
 
         return new CombatantTemplate
@@ -183,6 +185,11 @@ internal static class CombatantCompiler
             BonusActions = [.. bonus.Where(a => a.Usable), .. spells.Where(s => s.Source.Slot == K.ActionSlots.BonusAction && s.Usable)],
             Parries = [.. reactions.Where(r => r.Kind == K.ActionKinds.Parry && r.AcBonus > 0), .. spells.Where(s => s.Kind == K.ActionKinds.Parry && s.AcBonus > 0)],
             Multiattacks = multiattacks,
+            AbsorbTypes = (absorb?.DamageTypes ?? []).Select(DamageTypes.Of).Where(t => t != DamageTypes.Typeless).Aggregate(0, (mask, t) => mask | (1 << t)),
+            SpellImmuneUpTo = Trait(K.TraitKinds.SpellImmunity) is { } spellImmunity ? spellImmunity.Amount ?? -1 : -1,
+            GreaterMagicResistance = Trait(K.TraitKinds.GreaterMagicResistance) is not null,
+            Counters = [.. reactions.Where(r => r.Kind == K.ActionKinds.Counter), .. spells.Where(s => s.Kind == K.ActionKinds.Counter && s.Source.Slot == K.ActionSlots.Reaction)],
+            HasCharge = all.Any(a => a.OnHit.Any(e => e.Charge)),
             Limited = limited.ToArray(),
             LimitedNames = limitedNames.ToArray(),
             PoolNames = pools.ToArray(),
@@ -262,9 +269,14 @@ internal static class CombatantCompiler
             ExtraConditions = ConditionTemplate.FromAll(null, e.ExtraConditions, e.Save, action.Magical || action.IsSpell),
             MaxSize = e.MaxSize,
             KillAtOrBelowHp = e.KillAtOrBelowHp,
+            Charge = e.Charge == true,
+            FollowUp = e.FollowUp,
+            HealsSource = e.HealsSource == true,
+            DrainType = e.DrainType,
         }).ToArray();
-        var riderMean = onHit.Where(e => e.Kind == K.EffectKinds.Damage).SelectMany(e => e.Damage).Sum(d => d.Mean);
-        var riderCrit = onHit.Where(e => e.Kind == K.EffectKinds.Damage).SelectMany(e => e.Damage).Sum(d => d.DiceMean);
+        // A charge rider is valued by its own hook (H6) and only while the charge is ready, so it is not in the mean.
+        var riderMean = onHit.Where(e => e.Kind == K.EffectKinds.Damage && !e.Charge).SelectMany(e => e.Damage).Sum(d => d.Mean);
+        var riderCrit = onHit.Where(e => e.Kind == K.EffectKinds.Damage && !e.Charge).SelectMany(e => e.Damage).Sum(d => d.DiceMean);
 
         return new MonsterAction
         {
@@ -283,6 +295,10 @@ internal static class CombatantCompiler
             SelfOnly = action.SelfOnly,
             Healing = action.Healing,
             AcBonus = action.AcBonus ?? 0,
+            ConditionAtOrBelowHp = action.ConditionAtOrBelowHp,
+            CounterDc = action.CounterDc,
+            CounterCheckBonus = action.CounterCheckBonus,
+            RequiresGrappledBy = action.RequiresGrappledBy == true,
             ParryMeleeOnly = action.Text.Contains("melee attack", StringComparison.OrdinalIgnoreCase),
             Magical = action.Magical || action.IsSpell,
             MeanDamage = damage.Sum(d => d.Mean) + riderMean,
@@ -291,12 +307,20 @@ internal static class CombatantCompiler
     }
 
     /// <summary>A build at its level as a combatant: HP, AC and saves from the spec, the rest from the resolved build.</summary>
-    public static CombatantTemplate FromBuild(ResolvedBuild build, CombatantSpec spec, int id, int side, string label, bool pcLike)
+    /// <param name="traits">
+    /// An archetype's Stage 2 traits (S2-D3), which only the simulator's preparation passes: null or empty compiles the
+    /// build exactly as before. Each Attach method lives in its owner's partial file.
+    /// </param>
+    public static CombatantTemplate FromBuild(ResolvedBuild build, CombatantSpec spec, int id, int side, string label, bool pcLike, ArchetypeTraits? traits = null)
     {
-        var pc = CompileBuild(build);
+        var pc = CompileBuild(build, traits?.Antimagic?.Fallback); // Stage 2 hook (ANTI): a caster's fallback weapon in a field, in no queue
         foreach (var attack in pc.Attacks)
         {
             attack.OddsKey = (id * 16) + attack.Index + 1;
+            if (traits?.Antimagic?.Markers is { Count: > 0 } markers && markers.TryGetValue(attack.A.Name, out var marker)) // Stage 2 hook (ANTI): magic weapons, Ki-Empowered Strike
+            {
+                (attack.MagicItemBonus, attack.MagicalByFeature) = (marker.MagicItemBonus, marker.MagicalByFeature);
+            }
         }
 
         var proficient = (spec.SaveProficiencies ?? [])
@@ -319,7 +343,7 @@ internal static class CombatantCompiler
         var acBonus = build.Defensive.Where(d => d.Kind == V.Kinds.Ac).Sum(d => d.Amount ?? 0);
         var tempHp = build.Defensive.Where(d => d.Kind == V.Kinds.TempHp).Select(d => d.Amount ?? 0).DefaultIfEmpty(0).Max();
 
-        return new CombatantTemplate
+        var template = new CombatantTemplate
         {
             Id = id,
             Side = side,
@@ -340,9 +364,24 @@ internal static class CombatantCompiler
             TempHpAtStart = Math.Max(0, tempHp),
             HasHeal = build.Heals.Count > 0,
         };
+
+        if (traits is { IsEmpty: false })
+        {
+            AttachSlots(template, traits.Slots);
+            AttachMartial(template, traits.Martial);
+            AttachAllies(template, traits.Buffs);
+            AttachForm(template, traits.WildShape);
+        }
+
+        return template;
     }
 
-    public static PcBuild CompileBuild(ResolvedBuild build)
+    /// <param name="fallback">
+    /// A caster archetype's fallback weapon in an anti-magic field (lane ANTI, A1.6), or null: appended after the build's
+    /// own attacks and put in <see cref="PcBuild.FallbackQueue"/> only, never in the Action or Bonus Action queue (the
+    /// Action makes every attack of its queue, so a wizard would cast Fire Bolt and stab too).
+    /// </param>
+    public static PcBuild CompileBuild(ResolvedBuild build, ResolvedAttack? fallback = null)
     {
         var resources = new List<PcResource>();
         int Slot(ModifierRef source, ResolvedResource? resource)
@@ -396,7 +435,8 @@ internal static class CombatantCompiler
         return new PcBuild
         {
             Build = build,
-            Attacks = attacks,
+            Attacks = fallback is null ? attacks : [.. attacks, CompileAttack(build, fallback, attacks.Length, riders, conditions)],
+            FallbackQueue = fallback is null ? [] : [attacks.Length],
             Riders = riders,
             RiderSlot = riderSlot,
             Extras = extras,

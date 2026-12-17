@@ -661,6 +661,49 @@ public sealed partial class SrdIndex : ISrdLookup, IDisposable
         return string.Join(' ', LooseCore(SrdNames.Key(name).Split(' ')).Words);
     }
 
+    /// <summary>
+    /// The looser spellings of <paramref name="name"/> a reader may try for a name of <paramref name="kind"/>: without its
+    /// leading article ("the Rust Monster" → "rust monster"), without a trailing kind word that means <paramref name="kind"/>
+    /// ("ogres monster" → "ogres"), and without both. A kind word for another kind is never dropped: "ogres spell" is a
+    /// spell's name, so it gives no "ogres" to read as the Ogre. Empty when nothing can be dropped.
+    /// </summary>
+    public static IReadOnlyList<string> LooseCores(string name, string kind)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(kind);
+        var words = SrdNames.Key(name).Split(' ');
+        var key = string.Join(' ', words);
+        var forms = new List<string>();
+        void Add(string[] form)
+        {
+            var text = string.Join(' ', form);
+            if (text.Length > 0 && text != key && !forms.Contains(text))
+            {
+                forms.Add(text);
+            }
+        }
+
+        var articleDropped = words.Length > 1 && LeadingArticles.Contains(words[0]);
+        var (core, kinds) = LooseCore(words);
+        var kindDropped = kinds is not null && kinds.Contains(kind);
+        if (articleDropped)
+        {
+            Add(words[1..]);
+        }
+
+        if (kindDropped)
+        {
+            Add(core);
+            if (articleDropped)
+            {
+                // Article kept, kind word dropped.
+                Add([words[0], .. core]);
+            }
+        }
+
+        return forms;
+    }
+
     // The words of a name key without a leading article and a trailing kind word, with the kinds that kind word means (null
     // when none was dropped). A kind phrase that is the whole rest of the name is kept: "Magic Item" is not "Magic".
     private static (string[] Words, string[]? Kinds) LooseCore(string[] words)
@@ -688,26 +731,43 @@ public sealed partial class SrdIndex : ISrdLookup, IDisposable
 
     // The name key without a leading article and without a trailing kind word (LooseCore), then that with its last word's
     // plural "s" dropped or added. Each form comes with the kinds its dropped kind word means (null when none was dropped).
-    private static IEnumerable<(string Key, string[]? Kinds)> LooseForms(string key)
+    // With articleOnly (the lookup), the article-only form (no kind word dropped) is tried AFTER today's forms, so "the Rust
+    // Monster" and "the Animated Armor" are found as the monsters they are. The order matters: today's candidates must stay
+    // an exact prefix, or a name that already resolved moves to another document. Tried first, "the Finesse weapon property"
+    // became the glossary entry instead of the weapon property, and "the Bard College feature" the level 6 improvement
+    // instead of Bard College. Each form is followed by its other number. The suggestions pass false and keep the old forms.
+    private static IEnumerable<(string Key, string[]? Kinds)> LooseForms(string key, bool articleOnly = true)
     {
-        var (core, kinds) = LooseCore(key.Split(' '));
+        var words = key.Split(' ');
+        var (core, kinds) = LooseCore(words);
         var seen = new HashSet<string>(StringComparer.Ordinal) { key };
         var candidates = new List<(string, string[]?)>();
-        void Add(IEnumerable<string> form)
+        void Add(string[] form, string[]? formKinds)
         {
             var text = string.Join(' ', form);
             if (seen.Add(text))
             {
-                candidates.Add((text, kinds));
+                candidates.Add((text, formKinds));
             }
         }
 
-        Add(core);
-        var last = core[^1];
-        var otherNumber = last.EndsWith('s') && !last.EndsWith("ss", StringComparison.Ordinal) && last.Length > 3
-            ? last[..^1]
-            : last + "s";
-        Add(core[..^1].Append(otherNumber));
+        // The core is a base for the other number even when it is the key itself (nothing was dropped).
+        var forms = new List<(string[] Words, string[]? Kinds)> { (core, kinds) };
+        if (articleOnly && words.Length > 1 && LeadingArticles.Contains(words[0]))
+        {
+            forms.Add((words[1..], null));
+        }
+
+        foreach (var (formWords, formKinds) in forms)
+        {
+            Add(formWords, formKinds);
+            var last = formWords[^1];
+            var otherNumber = last.EndsWith('s') && !last.EndsWith("ss", StringComparison.Ordinal) && last.Length > 3
+                ? last[..^1]
+                : last + "s";
+            Add(formWords[..^1].Append(otherNumber).ToArray(), formKinds);
+        }
+
         return candidates;
     }
 
@@ -776,7 +836,7 @@ public sealed partial class SrdIndex : ISrdLookup, IDisposable
         // "Healing Wurd spell"; a name or an alias ("Grapling" is Melee Attacks' "Grappling"). A typo at the most edits
         // allowed is weak evidence; it waits behind word matches.
         var keys = new List<string> { key, string.Join(' ', words) };
-        keys.AddRange(LooseForms(key).Select(f => f.Key));
+        keys.AddRange(LooseForms(key, articleOnly: false).Select(f => f.Key));
         var near = NearNames(keys.Distinct(StringComparer.Ordinal).ToList(), edition, kind);
         var strong = near.Where(n => n.Distance < n.MaxEdits).ToList();
         if (strong.Count > 0)

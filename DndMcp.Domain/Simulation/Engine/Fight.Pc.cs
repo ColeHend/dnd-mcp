@@ -1,5 +1,6 @@
 using DndMcp.Domain.Features;
 using DndMcp.Domain.Probability;
+using DndMcp.Domain.Simulation.Archetypes;
 using SavingThrowOdds = DndMcp.Domain.Probability.SavingThrow;
 using V = DndMcp.Domain.Features.DslValues;
 
@@ -65,6 +66,13 @@ internal sealed partial class Fight
         }
 
         var action = true;
+        var healsFirst = HealsFirst(pc, state, ctx); // lane POLISH P4: a dying ally is healed before Bless and the setups
+        if (healsFirst)
+        {
+            PcHeals(pc, state, ctx, ref action);
+        }
+
+        AllySetups(pc, state, ctx, ref action); // Stage 2 hook (ALLY): Bless, cast before the setups
         PaySetups(pc, state, ctx, ref action);
         for (var i = 0; waiting != 0 && i < build.Advantage.Length; i++)
         {
@@ -75,14 +83,21 @@ internal sealed partial class Fight
             }
         }
 
-        PcHeals(pc, state, ctx, ref action);
+        if (!healsFirst)
+        {
+            PcHeals(pc, state, ctx, ref action);
+        }
+
+        TryEnterForm(pc, state, ctx, ref action); // Stage 2 hook (FORM): Wild Shape, when it pays
         if (action && TryEscape(pc))
         {
             action = false;
         }
 
-        ctx.Target = PickTarget(pc, FirstAttackIsMelee(state));
+        ctx.Target = PickTarget(pc, FirstAttackIsMelee(state), magical: AimsSpells(pc)); // Stage 2 hook (ANTI): a caster aims where its spells work
+        MartialTurnStart(pc, state, ctx); // Stage 2 hook (MARTIAL): the turn's Reckless Attack decision
         ChoosePowerAttacks(pc, state, ctx, action);
+        CountKeptFromCasting(pc, state, ctx, action); // Stage 2 hook (ANTI): a full field keeps a better spell from being cast
 
         if (action)
         {
@@ -126,11 +141,23 @@ internal sealed partial class Fight
     /// </summary>
     private void PaySetups(Creature pc, PcState state, PcTurnContext ctx, ref bool action)
     {
-        var build = state.Build;
-        foreach (var setup in build.Setups)
+        if (FormBlocksCasting(pc)) // Stage 2 hook (FORM): no setups in a Wild Shape form
         {
+            return;
+        }
+
+        var build = state.Build;
+        for (var k = 0; k < build.Setups.Length; k++)
+        {
+            var setup = build.Setups[k];
             var number = setup.Source.Number;
-            if (state.Active[number] || state.Blocked[number])
+
+            // A setup an archetype's slot plan funds (Stage 2, S1.3) is paid from a pool: with no slot it may spend, it is
+            // not paid this turn (that replaces Blocked for it). CanFund also asks the spells-per-turn rule (C01): a setup
+            // it refuses (2014 Hunter's Mark after a spell cast with the Action; 2024 any slot setup after another slot was
+            // expended this turn) is tried again on the next turn.
+            var mark = pc.SlotState is { } slots ? slots.Plan.SetupMark[k] : -1;
+            if (state.Active[number] || (mark < 0 && state.Blocked[number]))
             {
                 continue;
             }
@@ -141,9 +168,22 @@ internal sealed partial class Fight
                 continue;
             }
 
-            if (state.Acted && !WorthSettingUp(pc, state, ctx, number, bonusAction))
+            var free = false;
+            var level = 0;
+            if (mark >= 0 && (!SpellUsable(pc) || // Stage 2 hook (ANTI): no spell from inside a full field
+                              !CanFund(pc, mark, FundChoice(pc.SlotState!.Plan.Plan.Spells[mark]), out free, out level)))
             {
                 continue;
+            }
+
+            if (state.Acted && !WorthSettingUp(pc, state, ctx, number, bonusAction, mark))
+            {
+                continue;
+            }
+
+            if (mark >= 0)
+            {
+                Fund(pc, mark, free, level);
             }
 
             if (bonusAction)
@@ -155,20 +195,28 @@ internal sealed partial class Fight
                 action = false;
             }
 
-            state.Active[number] = true;
             if (_log is not null)
             {
-                _log.Line($"  sets up {setup.Source.Label} ({(bonusAction ? "Bonus Action" : "Action")})");
+                _log.Line($"  sets up {setup.Source.Label} ({(bonusAction ? "Bonus Action" : "Action")}){(mark >= 0 ? FundNote(pc.SlotState!, mark, free, level) : "")}");
             }
+
+            if (mark >= 0 && SetupFails(pc, setup, mark, level, free)) // Stage 2 hook (ANTI): the cast check; the slot and the action stay spent
+            {
+                continue;
+            }
+
+            state.Active[number] = true;
 
             if (number == build.ConcentrationNumber)
             {
                 StartConcentration(pc, build.ConcentrationLabel!, number, deactivates: true);
             }
+
+            BindSetupTest(pc, setup, mark); // Stage 2 hook (ANTI): its cast check is its first ongoing test
         }
     }
 
-    private bool WorthSettingUp(Creature pc, PcState state, PcTurnContext ctx, int number, bool bonusAction)
+    private bool WorthSettingUp(Creature pc, PcState state, PcTurnContext ctx, int number, bool bonusAction, int mark = -1)
     {
         var build = state.Build;
         var target = PickTarget(pc, FirstAttackIsMelee(state));
@@ -191,7 +239,7 @@ internal sealed partial class Fight
                 if (attack.Riders.Contains(r))
                 {
                     var (hit, crit) = EstimateOdds(pc, ctx, attack, LineKind.Action, target, ctx.PowerOn);
-                    value += hit * build.RiderDiceMean[r] * Factor(target, RiderType(build.Riders[r], attack), attack.Magical) + crit * build.RiderDiceMean[r];
+                    value += hit * build.RiderDiceMean[r] * Factor(target, RiderType(build.Riders[r], attack), AttackMagical(pc, attack, target)) + crit * build.RiderDiceMean[r]; // Stage 2 hook (ANTI): magic lost in a field
                 }
             }
         }
@@ -201,15 +249,26 @@ internal sealed partial class Fight
             value = double.PositiveInfinity; // not a rider (an extra attack, a condition): set it up again
         }
 
+        if (_fields is not null && SetupFactor(pc, mark) is var factor && factor < 1) // Stage 2 hook (ANTI): the cast check's odds
+        {
+            value = factor <= 0 ? 0 : value * factor;
+        }
+
         var alternative = bonusAction ? BonusQueueValue(pc, state, ctx, target) : QueueValue(pc, ctx, state.ActionQueue, LineKind.Action, target, ctx.PowerOn);
         return 2 * value >= alternative;
     }
 
-    /// <summary>Heals by the healing policy: Bonus Action heals first, then Action heals, each on the allies that qualify.</summary>
+    /// <summary>
+    /// Heals by the healing policy: Bonus Action heals first, then Action heals, each on the allies that qualify. A funded
+    /// heal is a spell for the spells-per-turn rule (C01), and heals come before the Action, so a heal the policy chooses can
+    /// block a later slot spell that turn: after Healing Word, a 2024 caster expends no second slot and a 2014 caster may
+    /// follow it only with an Action cantrip. That is the rule, and the healing policy is left unchanged.
+    /// </summary>
     private void PcHeals(Creature pc, PcState state, PcTurnContext ctx, ref bool action)
     {
         var build = state.Build;
-        if (_setup.Healing == SimulationValues.Healing.Never || build.Heals.Length == 0)
+        if (_setup.Healing == SimulationValues.Healing.Never || build.Heals.Length == 0 ||
+            FormBlocksCasting(pc)) // Stage 2 hook (FORM): no heals in a Wild Shape form
         {
             return;
         }
@@ -221,18 +280,24 @@ internal sealed partial class Fight
             {
                 var heal = build.Heals[h];
                 var isBonus = heal.ActionCost == V.ActionCosts.BonusAction;
-                if (isBonus != bonusFirst || (isBonus ? !ctx.BonusAction : !action) || !state.CanSpend(build.HealSlot[h]) || !state.IsActive(heal.Source.Number))
+                if (isBonus != bonusFirst || (isBonus ? !ctx.BonusAction : !action) || !HealAffordable(pc, state, h, out var mark, out var free, out var level) ||
+                    !state.IsActive(heal.Source.Number) ||
+                    !HealUsable(pc, mark)) // Stage 2 hook (ANTI): no healing spell from inside a full field
                 {
                     continue;
                 }
 
-                HealTargets(pc, heal, _picked);
+                HealTargets(pc, heal, _picked, spell: mark >= 0);
                 if (_picked.Count == 0)
                 {
                     continue;
                 }
 
                 state.Spend(build.HealSlot[h]);
+                if (mark >= 0)
+                {
+                    Fund(pc, mark, free, level);
+                }
                 if (isBonus)
                 {
                     ctx.BonusAction = false;
@@ -244,23 +309,79 @@ internal sealed partial class Fight
 
                 if (_log is not null)
                 {
-                    _log.Line($"  {heal.Source.Label} ({(isBonus ? "Bonus Action" : "Action")})");
+                    _log.Line($"  {heal.Source.Label} ({(isBonus ? "Bonus Action" : "Action")}){(mark >= 0 ? FundNote(pc.SlotState!, mark, free, level) : "")}");
+                }
+
+                if (HealFails(pc, heal, _picked, mark, level, free)) // Stage 2 hook (ANTI): the cast check; the slot stays spent
+                {
+                    continue;
                 }
 
                 foreach (var target in _picked)
                 {
-                    Heal(pc, target, RollFormula(heal.Healing), heal.Source.Label);
+                    Heal(pc, target, RollFormula(heal.Healing) + (mark >= 0 ? RollUpcast(pc.SlotState!, mark, level) : 0), heal.Source.Label);
                 }
             }
         }
     }
 
-    private void HealTargets(Creature pc, ResolvedHeal heal, List<Creature> into)
+    /// <summary>
+    /// Whether this turn's heals go before Bless and the setups (lane POLISH P4, check AL6): an archetype with a slot plan
+    /// can heal an ally at 0 HP this turn (a heal it can pay, with its action free, that reaches the ally). Otherwise 6.4's
+    /// order stands, and a Bless or a setup cast first would make the spells-per-turn rule (C01) refuse that turn's heal: a
+    /// 2024 caster expends one slot a turn, and a 2014 caster casts no bonus-action spell after a levelled Action spell, so
+    /// the dying ally would stay down a round. Builds keep the old order, so their fights see the same random stream. Draws
+    /// no die.
+    /// </summary>
+    private bool HealsFirst(Creature pc, PcState state, PcTurnContext ctx)
+    {
+        var build = state.Build;
+        if (pc.SlotState is null || _setup.Healing == SimulationValues.Healing.Never || build.Heals.Length == 0 || FormBlocksCasting(pc))
+        {
+            return false;
+        }
+
+        for (var h = 0; h < build.Heals.Length; h++)
+        {
+            var heal = build.Heals[h];
+            if (heal.SelfOnly || (heal.ActionCost == V.ActionCosts.BonusAction && !ctx.BonusAction) || !state.IsActive(heal.Source.Number) ||
+                !HealAffordable(pc, state, h, out var mark, out _, out _) || !HealUsable(pc, mark))
+            {
+                continue;
+            }
+
+            foreach (var c in _c)
+            {
+                if (c.Side == pc.Side && !c.Dead && c.Down && c.T.PcLike && CanBeHelped(c) && (mark < 0 || MagicReaches(pc, c)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a heal can be paid: its own uses for a build; for a heal an archetype's slot plan funds (Stage 2, S1.4), a
+    /// free use or the lowest slot left at or above its base level (heals may spend the reserve), healing with that slot's
+    /// dice: the base plus the mark's upcast dice.
+    /// </summary>
+    private bool HealAffordable(Creature pc, PcState state, int h, out int mark, out bool free, out int level)
+    {
+        mark = pc.SlotState is { } slots ? slots.Plan.HealMark[h] : -1;
+        free = false;
+        level = 0;
+        return mark < 0 ? state.CanSpend(state.Build.HealSlot[h]) : CanFund(pc, mark, SlotChoice.Lowest, out free, out level);
+    }
+
+    /// <param name="spell">A healing spell (an archetype's funded heal): never at a creature inside a full field (Stage 2, ANTI A2.4).</param>
+    private void HealTargets(Creature pc, ResolvedHeal heal, List<Creature> into, bool spell = false)
     {
         into.Clear();
         if (heal.SelfOnly)
         {
-            if (pc.Hp * 2 <= pc.MaxHp)
+            if (pc.Hp * 2 <= pc.MaxHp && (!spell || MagicReaches(pc, pc)))
             {
                 into.Add(pc);
             }
@@ -271,7 +392,8 @@ internal sealed partial class Fight
         var belowHalf = _setup.Healing == SimulationValues.Healing.BelowHalf;
         foreach (var c in _c)
         {
-            if (c.Side == pc.Side && !c.Dead && (belowHalf ? c.Hp * 2 <= c.MaxHp : c.Down && c.T.PcLike))
+            if (c.Side == pc.Side && !c.Dead && (belowHalf ? c.Hp * 2 <= c.MaxHp : c.Down && c.T.PcLike) && CanBeHelped(c) && // Stage 2 hook (ANTI): never an object
+                (!spell || MagicReaches(pc, c))) // Stage 2 hook (ANTI): a healing spell never reaches into a full field
             {
                 into.Add(c);
             }
@@ -361,6 +483,17 @@ internal sealed partial class Fight
 
     private void PcAction(Creature pc, PcState state, PcTurnContext ctx)
     {
+        if (FormAction(pc, state, ctx)) // Stage 2 hook (FORM): the form's Action, or a held bolt, in a Wild Shape form
+        {
+            return;
+        }
+
+        if (pc.SlotState is { } slots)
+        {
+            PlanAction(pc, state, ctx, slots);
+            return;
+        }
+
         var build = state.Build;
         var target = ctx.Target;
         var attackValue = state.ActionQueue.Length > 0 && target is not null
@@ -383,6 +516,12 @@ internal sealed partial class Fight
             }
         }
 
+        if (FallbackBetter(pc, state, ctx, Math.Max(attackValue, bestSaveValue), cap: false)) // Stage 2 hook (ANTI): the fallback weapon when spells are refused or worthless
+        {
+            RunAttackAction(pc, state, ctx, withAction: true, state.Build.FallbackQueue);
+            return;
+        }
+
         if (bestSave >= 0 && (bestSaveValue > attackValue || state.ActionQueue.Length == 0))
         {
             CastSaveEffect(pc, state, bestSave);
@@ -395,15 +534,102 @@ internal sealed partial class Fight
         }
     }
 
+    /// <summary>
+    /// The Action of an archetype with a slot plan (Stage 2, S1.2): the best by expected value of the Attack action, each
+    /// castable Action save effect (a funded one at the slot level it would pay, every allowed level when its choice is
+    /// Best), and every castable (plan damage spell, slot level). Each target's share is capped at its HP + temp HP for all
+    /// of them alike, so a slot is not spent where a cantrip kills too. Ties within <see cref="TieTolerance"/>: an option
+    /// that spends no slot (the attack, a cantrip, a held bolt, an arcanum cast) first, then the lower slot level, then
+    /// table order (DSL options before plan options). Builds never come here: their Action is decided as before.
+    /// </summary>
+    private void PlanAction(Creature pc, PcState state, PcTurnContext ctx, PcSlotState slots)
+    {
+        var build = state.Build;
+        var target = ctx.Target;
+        var kind = 0; // 1 the Attack action, 2 a save effect, 3 a plan spell
+        var index = -1;
+        var level = 0;
+        var value = double.NegativeInfinity;
+        var rank = int.MaxValue;
+        if (state.ActionQueue.Length > 0 && target is not null)
+        {
+            (kind, value, rank) = (1, Capped(target, QueueValue(pc, ctx, state.ActionQueue, LineKind.Action, target, ctx.PowerOn)), 0);
+        }
+
+        foreach (var s in build.ActionSaves)
+        {
+            if (!CanCast(pc, state, s))
+            {
+                continue;
+            }
+
+            var mark = slots.Plan.SaveMark[s];
+            if (mark >= 0 && FreshCast(pc, build, s) && slots.FreeLeft[mark] == 0 && slots.Plan.SpellPool[mark] < 0 &&
+                slots.Plan.Plan.Spells[mark].Choice == SlotChoice.Best)
+            {
+                var spell = slots.Plan.Plan.Spells[mark];
+                for (var l = Math.Max(1, spell.BaseLevel); l <= Math.Min(9, spell.MaxLevel); l++)
+                {
+                    if (SlotAllowed(pc, l, spell.Use))
+                    {
+                        Consider(2, s, l, SaveEffectValue(pc, build, s, l, cap: true), l);
+                    }
+                }
+
+                continue;
+            }
+
+            var at = SaveCastLevel(pc, build, s);
+            var paid = mark >= 0 && FreshCast(pc, build, s) && slots.FreeLeft[mark] == 0 && slots.Plan.SpellPool[mark] < 0;
+            Consider(2, s, 0, SaveEffectValue(pc, build, s, at, cap: true), paid ? at : 0);
+        }
+
+        var plan = BestPlanOption(pc, slots, target, allowSlot: true);
+        if (plan.Spell >= 0)
+        {
+            Consider(3, plan.Spell, plan.Level, plan.Value, plan.Rank);
+        }
+
+        if (FallbackBetter(pc, state, ctx, value, cap: true)) // Stage 2 hook (ANTI): the fallback weapon when spells are refused or worthless
+        {
+            RunAttackAction(pc, state, ctx, withAction: true, state.Build.FallbackQueue);
+            return;
+        }
+
+        switch (kind)
+        {
+            case 2:
+                CastSaveEffect(pc, state, index, level, value);
+                return;
+            case 3:
+                CastPlanSpell(pc, ctx, index, level, value);
+                return;
+        }
+
+        if (state.ActionQueue.Length > 0 || build.SurgeExtras.Length > 0)
+        {
+            RunAttackAction(pc, state, ctx, withAction: state.ActionQueue.Length > 0);
+        }
+
+        void Consider(int k, int i, int l, double v, int r)
+        {
+            if (kind == 0 ? v > double.NegativeInfinity : Better(v, r, value, rank))
+            {
+                (kind, index, level, value, rank) = (k, i, l, v, r);
+            }
+        }
+    }
+
     /// <summary>The Attack action's attacks, then each Action Surge with a use left (spent greedily, one use each per turn).</summary>
-    private void RunAttackAction(Creature pc, PcState state, PcTurnContext ctx, bool withAction)
+    /// <param name="queue">The Action's attacks: the turn's queue by default, or a caster's fallback weapon in a field (lane ANTI, A1.6).</param>
+    private void RunAttackAction(Creature pc, PcState state, PcTurnContext ctx, bool withAction, int[]? queue = null)
     {
         var build = state.Build;
         _queue.Clear();
         if (withAction)
         {
             // The Attack action is taken when the Action makes a weapon attack; spell attacks are the casting action.
-            foreach (var a in state.ActionQueue)
+            foreach (var a in queue ?? state.ActionQueue)
             {
                 _queue.Add((a, LineKind.Action));
                 ctx.AttackActionTaken |= build.Attacks[a].Weapon;
@@ -439,6 +665,11 @@ internal sealed partial class Fight
     {
         var build = state.Build;
         if (!ctx.BonusAction)
+        {
+            return;
+        }
+
+        if (FormBonusAction(pc, state, ctx)) // Stage 2 hook (FORM): a Bonus Action in a Wild Shape form
         {
             return;
         }
@@ -480,7 +711,7 @@ internal sealed partial class Fight
                 continue;
             }
 
-            var value = SaveEffectValue(pc, build, s);
+            var value = SaveEffectValue(pc, build, s, SaveCastLevel(pc, build, s));
             if (value > bestValue)
             {
                 (best, bestIndex, bestValue) = (3, s, value);
@@ -494,7 +725,8 @@ internal sealed partial class Fight
                 _queue.Clear();
                 foreach (var a in state.BonusQueue)
                 {
-                    if (!build.Attacks[a].A.Offhand || ctx.AttackActionTaken)
+                    // Spiritual Weapon's first use is its cast (Stage 2, S1.3): paid from a pool here, or not made.
+                    if ((!build.Attacks[a].A.Offhand || ctx.AttackActionTaken) && PayFirstUse(pc, a))
                     {
                         _queue.Add((a, LineKind.BonusAction));
                     }
@@ -523,6 +755,11 @@ internal sealed partial class Fight
                 ctx.BonusAction = false;
                 CastSaveEffect(pc, state, bestIndex);
                 break;
+        }
+
+        if (ctx.BonusAction)
+        {
+            AllyBonusAction(pc, state, ctx); // Stage 2 hook (ALLY): Bardic Inspiration with an unused Bonus Action
         }
     }
 
@@ -554,6 +791,7 @@ internal sealed partial class Fight
     private void RunQueue(Creature pc, PcState state, PcTurnContext ctx, bool fixedTarget)
     {
         var build = state.Build;
+        var failedRun = -1;
         for (var position = 0; position < _queue.Count; position++)
         {
             var (a, kind) = _queue[position];
@@ -571,6 +809,16 @@ internal sealed partial class Fight
             if (target is null || pc.Dead || !pc.Up)
             {
                 return;
+            }
+
+            if (_fields is not null && !fixedTarget && !attack.A.IsSpell && StoneTarget(pc, attack.Melee) is { } stone) // Stage 2 hook (ANTI): the stone rule
+            {
+                target = stone;
+            }
+
+            if (GateNeeded(pc) && !SpellAttackGo(pc, attack, kind, position, ref target, ref failedRun)) // Stage 2 hook (ANTI): the gate on a spell attack (a field, or a counterspeller against it: A4)
+            {
+                continue;
             }
 
             MakeAttack(pc, state, ctx, attack, kind, target, position + 1);
@@ -651,12 +899,21 @@ internal sealed partial class Fight
         }
 
         var mode = AttackMode(pc, target, attack.Melee, advantage, disadvantage, out var autoCrit);
+        mode = MartialModeOverride(pc, state, ctx, attack, target, advantage, disadvantage, mode); // Stage 2 hook (MARTIAL): Reckless Attack, Brutal Strike
         var penalty = PowerPenalty(build, attack, ctx.PowerOn);
         var dice = RollSignedDice(attack.ToHitDice);
-        var bonus = attack.AttackBonus - penalty + dice - ExhaustionPenalty(pc);
+        var bonus = attack.AttackBonus - penalty + dice - ExhaustionPenalty(pc) +
+                    MartialAttackBonus(pc, target) + // Stage 2 hook (MARTIAL): Sundering Blow
+                    AllyAttackBonus(pc) - // Stage 2 hook (ALLY): Bless
+                    ItemBonusLost(pc, attack, target); // Stage 2 hook (ANTI): a magic weapon's bonus in a field
         var face = RollD20(mode, attack.A.Lucky, attack.A.ElvenAccuracy, out var faces);
         var ac = TargetArmorClass(target, attack);
         var critFace = face >= attack.CritMin;
+        if (!critFace && face != 1 && face + bonus < ac)
+        {
+            bonus += AllyRescueAttack(pc, face + bonus, ac); // Stage 2 hook (ALLY): Bardic Inspiration on a miss
+        }
+
         var hit = critFace || (face != 1 && face + bonus >= ac);
         if (hit && !critFace && Parried(target, attack.Melee, face + bonus, ac))
         {
@@ -686,9 +943,20 @@ internal sealed partial class Fight
     /// attack roll against the caster meets it until the caster's next turn starts (<see cref="Creature.ShieldAc"/>), so
     /// the rest of a party's attacks that round face the mage's AC 20, not its 15.
     /// </summary>
-    private bool Parried(Creature target, bool melee, int total, int ac)
+    /// <para>
+    /// An archetype caster with Shield in its slot plan (Stage 2, S1.6) follows the same rule: reaction free, not
+    /// incapacitated or surprised, not a critical hit, +5 turns the hit into a miss, a slot left (<see cref="PlanShield"/>).
+    /// This one method serves both callers, a build's attack and a monster's.
+    /// </para>
+    internal bool Parried(Creature target, bool melee, int total, int ac)
     {
-        if (target.T.Parries.Length == 0 || !target.ReactionAvailable || target.Incapacitated || target.Surprised)
+        if (target.T.Parries.Length == 0)
+        {
+            return target.SlotState is not null && target.ReactionAvailable && !target.Incapacitated && !target.Surprised && PlanShield(target, total, ac);
+        }
+
+        if (!target.ReactionAvailable || target.Incapacitated || target.Surprised ||
+            FieldIncapacitated(target)) // Stage 2 hook (ANTI): Antimagic Susceptibility in a full field
         {
             return false;
         }
@@ -702,6 +970,11 @@ internal sealed partial class Fight
 
             target.ReactionAvailable = false;
             Consume(target, parry);
+            if (ParryFails(target, parry)) // Stage 2 hook (ANTI): the cast check; the use and the reaction stay spent
+            {
+                return false;
+            }
+
             if (parry.IsSpell)
             {
                 target.ShieldAc = Math.Max(target.ShieldAc, parry.AcBonus);
@@ -766,7 +1039,8 @@ internal sealed partial class Fight
             weapon = RollTerms(attack.Dice, weaponTimes, remap, ownEa);
         }
 
-        damage[attack.Type] += weapon + attack.Flat[(int)kind] + PowerBonus(build, attack, ctx.PowerOn);
+        damage[attack.Type] += weapon + attack.Flat[(int)kind] + PowerBonus(build, attack, ctx.PowerOn) -
+                               ItemBonusLost(pc, attack, target); // Stage 2 hook (ANTI): a magic weapon's bonus in a field
 
         foreach (var r in attack.Riders)
         {
@@ -777,6 +1051,8 @@ internal sealed partial class Fight
             }
 
             var apply = false;
+            var riderLevel = 0;
+            var riderFree = false;
             if (rider.When == V.When.OnCrit)
             {
                 apply = crit;
@@ -788,9 +1064,19 @@ internal sealed partial class Fight
             else
             {
                 var slot = build.RiderSlot[r];
-                var available = !(rider.When == V.When.FirstHitPerTurn && ctx.RiderOnce[r]) &&
+
+                // A rider an archetype's slot plan funds (Stage 2, S1.5: Divine Smite) needs a free use or a slot it may
+                // spend, and like a resource rider is not spent on a reaction attack. RiderFundable also asks the
+                // spells-per-turn rule (C01): the 2024 smite expends no slot after another slot this turn (a free use still
+                // may); the 2014 smite is not a spell.
+                var mark = RiderMarkOf(pc, r);
+                // Lane POLISH P10 (check AX1): a first-hit rider that no slot plan funds (Sneak Attack: "one creature you hit")
+                // is not spent on an object; a slot-funded smite ("you hit a target") still may be.
+                var available = !(rider.When == V.When.FirstHitPerTurn && (ctx.RiderOnce[r] || (target.T.IsObject && mark < 0))) &&
                                 !(slot >= 0 && (kind == LineKind.Reaction || !state.CanSpend(slot))) &&
-                                !(rider.ActionCost == V.ActionCosts.BonusAction && !ctx.BonusAction);
+                                !(rider.ActionCost == V.ActionCosts.BonusAction && !ctx.BonusAction) &&
+                                (mark < 0 || (kind != LineKind.Reaction && RiderFundable(pc, mark) &&
+                                              RiderCastable(pc, mark, target))); // Stage 2 hook (ANTI): no smite spell into or out of a full field
                 if (available && DecideOption(pc, state, ctx, rider.Policy, rider.UseValue, crit, OptionKind.Rider, r, attack, kind, target, restFrom))
                 {
                     apply = true;
@@ -800,14 +1086,25 @@ internal sealed partial class Fight
                     }
 
                     state.Spend(slot);
+                    if (mark >= 0)
+                    {
+                        riderLevel = PayRider(pc, mark, new ResolvedRiderMean(build.RiderDiceMean[r], rider.Damage.Flat, RiderType(rider, attack), rider.CritDoubles),
+                                              damage, target, crit, AttackMagical(pc, attack, target), out riderFree);
+                    }
+
                     if (rider.ActionCost == V.ActionCosts.BonusAction)
                     {
                         ctx.BonusAction = false;
                     }
+
+                    if (mark >= 0 && SmiteFails(pc, mark, riderLevel, riderFree, target)) // Stage 2 hook (ANTI): the cast check; the slot stays spent
+                    {
+                        apply = false;
+                    }
                 }
             }
 
-            if (!apply)
+            if (!apply || !RiderWorks(pc, build, r, target)) // Stage 2 hook (ANTI): Hex or Hunter's Mark suppressed in a field
             {
                 continue;
             }
@@ -815,9 +1112,15 @@ internal sealed partial class Fight
             var type = RiderType(rider, attack);
             var times = crit && rider.CritDoubles ? 2 : 1;
             damage[type] += RollTerms(rider.Damage.Dice, times, rulings.GwfOnRiders ? remap : null, attack.ElementalAdept[type]) + rider.Damage.Flat;
+            if (riderLevel > 0)
+            {
+                // The smite's upcast dice for the slot it spent, capped at UpcastCap, doubled on a crit like the rider's own.
+                damage[type] += RollUpcast(pc.SlotState!, RiderMarkOf(pc, r), riderLevel, times);
+            }
+
             if (_log is not null)
             {
-                _log.Line($"    + {rider.Source.Label}");
+                _log.Line($"    + {rider.Source.Label}{(riderLevel > 0 ? FundNote(pc.SlotState!, RiderMarkOf(pc, r), riderFree, riderLevel) : "")}");
             }
         }
 
@@ -831,7 +1134,8 @@ internal sealed partial class Fight
                 var condition = Cond.Of(source.Condition);
                 var slot = build.ConditionSlot[c];
                 if (!state.IsActive(source.Source.Number) || (source.When == V.When.FirstHitPerTurn && ctx.ConditionOnce[c]) ||
-                    !state.CanSpend(slot) || target.Has(condition) || target.T.ImmuneTo(condition) || (condition == Cond.Unconscious && target.Down))
+                    !state.CanSpend(slot) || target.Has(condition) || target.T.ImmuneTo(condition) || (condition == Cond.Unconscious && target.Down) ||
+                    !ConditionUsable(pc, source, target)) // Stage 2 hook (ANTI): no magical condition into or out of a full field
                 {
                     continue;
                 }
@@ -849,11 +1153,15 @@ internal sealed partial class Fight
             }
         }
 
-        var result = ApplyDamage(pc, target, damage, attack.Magical, attack.Silvered, attack.Adamantine, crit, false);
+        MartialHitDamage(pc, state, ctx, attack, target, crit, damage); // Stage 2 hook (MARTIAL): Brutal Strike's dice and marks
+        HitEndsConcentration(pc, target); // Stage 2 hook (ANTI): hits_end_concentration, before the damage so no concentration save is rolled
+        DeflectHit(target, pc, damage, !attack.Melee, !attack.A.IsSpell); // Stage 3 hook (DEFLECT): a monk's Deflect Attacks reduces the hit
+        var result = ApplyDamage(pc, target, damage, AttackMagical(pc, attack, target), attack.Silvered, attack.Adamantine, crit, // Stage 2 hook (ANTI): magic lost in a field
+                                 UncannyDodge(target, pc)); // Stage 2 hook (MARTIAL): Uncanny Dodge halves the hit
 
         if (kind.IsMainTarget())
         {
-            if (attack.A.Mastery == V.Masteries.Vex && result.Dealt > 0)
+            if (attack.A.Mastery == V.Masteries.Vex && result.Dealt > 0 && !target.T.IsObject) // lane POLISH P10 (AX1): Vex marks a creature
             {
                 pc.VexTarget = target.Id;
                 pc.VexTurn = _turnId;
@@ -867,7 +1175,8 @@ internal sealed partial class Fight
             foreach (var c in _chosenConditions)
             {
                 var source = build.ConditionsOnHit[c];
-                if (target.Dead || target.Has(Cond.Of(source.Condition)))
+                if (target.Dead || target.Has(Cond.Of(source.Condition)) ||
+                    !ConditionWorks(pc, source, target)) // Stage 2 hook (ANTI): a magical condition counts as a spell in a field
                 {
                     continue;
                 }
@@ -893,7 +1202,8 @@ internal sealed partial class Fight
         Retaliate(pc, target, attack.Melee);
 
         // Cleave is a further attack: not once the burn has dropped the build.
-        if (kind.IsMainTarget() && attack.A.Mastery == V.Masteries.Cleave && attack.Melee && !ctx.CleaveUsed && CanStillAct(pc))
+        if (kind.IsMainTarget() && attack.A.Mastery == V.Masteries.Cleave && attack.Melee && !ctx.CleaveUsed && CanStillAct(pc) &&
+            !target.T.IsObject) // Stage 2 hook (ANTI): Cleave follows a hit on a creature, not on an object (the stone rule)
         {
             ctx.CleaveUsed = true;
             var second = CleaveTarget(pc, target);
@@ -926,13 +1236,13 @@ internal sealed partial class Fight
         _picked.Clear();
         foreach (var c in _c)
         {
-            if (c != first && c.T.Front && c.Up && Attackable(pc, c))
+            if (c != first && c.Front && c.Up && Attackable(pc, c))
             {
                 _picked.Add(c);
             }
         }
 
-        return _picked.Count == 0 ? null : Choose(_picked, _setup.Targeting(pc.Side));
+        return _picked.Count == 0 ? null : Choose(_picked, _setup.Targeting(pc));
     }
 
     private void PcMiss(Creature pc, PcState state, PcAttack attack, LineKind kind, Creature target)
@@ -941,7 +1251,8 @@ internal sealed partial class Fight
         var damage = _hit;
         Array.Clear(damage);
         var any = false;
-        if (attack.A.Mastery == V.Masteries.Graze && attack.A.AbilityModifier > 0 && kind != LineKind.Cleave)
+        if (attack.A.Mastery == V.Masteries.Graze && attack.A.AbilityModifier > 0 && kind != LineKind.Cleave &&
+            !target.T.IsObject) // lane POLISH P10 (check AX1): Graze is for a miss against a creature, as Cleave is for a hit on one
         {
             damage[attack.Type] += attack.A.AbilityModifier;
             any = true;
@@ -962,7 +1273,7 @@ internal sealed partial class Fight
 
         if (any)
         {
-            ApplyDamage(pc, target, damage, attack.Magical, attack.Silvered, attack.Adamantine, false, false);
+            ApplyDamage(pc, target, damage, AttackMagical(pc, attack, target), attack.Silvered, attack.Adamantine, false, false); // Stage 2 hook (ANTI): magic lost in a field
         }
     }
 
@@ -974,7 +1285,7 @@ internal sealed partial class Fight
     /// Whether a save effect can be cast now: a use left, and — for a concentration effect — not while the build holds
     /// another concentration or this one still holds a condition.
     /// </summary>
-    private static bool CanCast(Creature pc, PcState state, int s)
+    private bool CanCast(Creature pc, PcState state, int s)
     {
         var build = state.Build;
         var effect = build.SaveEffects[s];
@@ -983,17 +1294,36 @@ internal sealed partial class Fight
             return false;
         }
 
-        // A spell with no slot left keeps working only while the concentration it already holds lasts (Call Lightning's
-        // next bolt), never cast anew (review CR03).
-        if (state.Blocked[effect.Source.Number] && pc.ConcentrationModifier != effect.Source.Number)
+        if (FormBlocksCasting(pc) || // Stage 2 hook (FORM): no save effects cast in a Wild Shape form
+            !SaveEffectUsable(pc, build, s)) // Stage 2 hook (ANTI): no fresh magical effect from inside a full field
         {
+            return false;
+        }
+
+        // A save effect an archetype's slot plan funds (Stage 2, S1.3: Call Lightning) is paid from a pool when cast anew;
+        // its next bolt while the concentration holds is free, and a setup already paid for a setup-gated one (Spirit
+        // Guardians). With no slot it may spend, it is not cast anew (that replaces Blocked for it).
+        var mark = SaveMarkOf(pc, s);
+        if (mark >= 0)
+        {
+            if (FreshCast(pc, build, s) && !CanFund(pc, mark, FundChoice(pc.SlotState!.Plan.Plan.Spells[mark]), out _, out _))
+            {
+                return false;
+            }
+        }
+        else if (state.Blocked[effect.Source.Number] && pc.ConcentrationModifier != effect.Source.Number)
+        {
+            // A spell with no slot left keeps working only while the concentration it already holds lasts (Call Lightning's
+            // next bolt), never cast anew (review CR03).
             return false;
         }
 
         return !effect.Concentration || pc.ConcentrationToken == 0 || pc.ConcentrationModifier == effect.Source.Number;
     }
 
-    private void CastSaveEffect(Creature pc, PcState state, int s)
+    /// <param name="level">For a fresh cast an archetype's slot plan funds: the slot level the Action choice weighed (0: by the mark's choice).</param>
+    /// <param name="value">The policy's value of the cast when it chose it (the gate's <see cref="SpellCastInfo.Value"/>), else 0.</param>
+    private void CastSaveEffect(Creature pc, PcState state, int s, int level = 0, double value = 0)
     {
         var build = state.Build;
         var effect = build.SaveEffects[s];
@@ -1002,6 +1332,7 @@ internal sealed partial class Fight
             return; // it still holds its condition: nothing to recast
         }
 
+        var fresh = _fields is null || FreshCast(pc, build, s); // read only by the ANTI hooks below
         var targets = _saveTargets;
         if (effect.TargetsFromArea)
         {
@@ -1009,7 +1340,8 @@ internal sealed partial class Fight
         }
         else
         {
-            PickDistinct(pc, effect.Targets, targets);
+            OngoingKeptOut(pc, effect, fresh); // Stage 2 hook (ANTI): an ongoing spell kept from a creature in a full field is suppressed
+            PickDistinct(pc, effect.Targets, targets, magical: _fields is not null && effect.Magical); // Stage 2 hook (ANTI): not into a full field
         }
 
         if (targets.Count == 0)
@@ -1018,18 +1350,58 @@ internal sealed partial class Fight
         }
 
         state.Spend(build.SaveSlot[s]);
+
+        // A funded save effect (Stage 2, S1.3) rolls the upcast dice of the level it was paid at: a fresh cast pays now, a
+        // held bolt or a setup-gated effect reads the level its cast or setup paid.
+        var mark = SaveMarkOf(pc, s);
+        var castLevel = 0;
+        var paidFree = false;
+        var note = string.Empty;
+        if (mark >= 0)
+        {
+            var slots = pc.SlotState!;
+            if (FreshCast(pc, build, s))
+            {
+                var spell = slots.Plan.Plan.Spells[mark];
+                if (!CanFund(pc, mark, level > 0 ? SlotChoice.Lowest : FundChoice(spell), out var free, out var found) ||
+                    (level > 0 && !free && slots.Plan.SpellPool[mark] < 0 && !SlotAllowed(pc, level, spell.Use)))
+                {
+                    return;
+                }
+
+                castLevel = level > 0 && !free && slots.Plan.SpellPool[mark] < 0 ? level : found;
+                Fund(pc, mark, free, castLevel);
+                note = FundNote(slots, mark, free, castLevel);
+                paidFree = free;
+            }
+            else
+            {
+                castLevel = slots.CastLevel[mark];
+            }
+        }
+
+        if (SaveEffectBlocked(pc, build, s, targets, !fresh, mark, castLevel, paidFree, value)) // Stage 2 hook (ANTI): the gate, or an ongoing spell's tests
+        {
+            return;
+        }
+
         var token = effect.Concentration ? StartConcentration(pc, effect.Source.Label, effect.Source.Number, deactivates: false) : 0;
+        BindSaveTest(pc, build, s, mark, fresh); // Stage 2 hook (ANTI): a held spell's cast check is its first ongoing test
         int[]? rolled = null;
         if (build.SaveDamage[s] is { } part)
         {
             rolled = _aoe;
             Array.Clear(rolled);
             rolled[part.Type] = RollTerms(part.Dice, 1, null, effect.ElementalAdeptTypes.Contains(DamageTypes.Name(part.Type))) + part.Flat;
+            if (mark >= 0 && pc.SlotState!.Plan.Steps[mark] is { } step)
+            {
+                rolled[step.Type] += RollUpcast(pc.SlotState, mark, castLevel);
+            }
         }
 
         if (_log is not null)
         {
-            _log.Line($"  casts {effect.Source.Label} (DC {effect.Dc} {effect.Ability}) on {string.Join(", ", targets.Select(t => t.Label))}{(rolled is null ? "" : $": rolls {rolled.Sum()}")}");
+            _log.Line($"  casts {effect.Source.Label}{note} (DC {effect.Dc} {effect.Ability}) on {string.Join(", ", targets.Select(t => t.Label))}{(rolled is null ? "" : $": rolls {rolled.Sum()}")}");
         }
 
         foreach (var target in targets)
@@ -1049,7 +1421,7 @@ internal sealed partial class Fight
     // Decisions: optional hit choices and the power attack, ranked by expected values.
     // ------------------------------------------------------------------------------------------------------------------
 
-    private enum OptionKind
+    internal enum OptionKind
     {
         Rider,
         Reroll,
@@ -1081,7 +1453,8 @@ internal sealed partial class Fight
                 {
                     var rider = state.Build.Riders[index];
                     var slot = state.Build.RiderSlot[index];
-                    if (rider.When == V.When.EveryHit && (slot < 0 || state.UsesLeft[slot] > 1))
+                    var mark = RiderMarkOf(pc, index); // Stage 2 (S1.5): a funded rider's uses are its free uses and the slots it may spend
+                    if (rider.When == V.When.EveryHit && (slot < 0 ? mark < 0 || RiderUsesLeft(pc, mark) > 1 : state.UsesLeft[slot] > 1))
                     {
                         return now > 0;
                     }
@@ -1135,7 +1508,7 @@ internal sealed partial class Fight
     }
 
     /// <summary>What spending the choice on a hit is expected to add.</summary>
-    private double Gain(Creature pc, PcState state, PcTurnContext ctx, OptionKind kind, int index, PcAttack attack, LineKind line, Creature target, bool crit, int restFrom)
+    internal double Gain(Creature pc, PcState state, PcTurnContext ctx, OptionKind kind, int index, PcAttack attack, LineKind line, Creature target, bool crit, int restFrom)
     {
         var build = state.Build;
         switch (kind)
@@ -1145,12 +1518,13 @@ internal sealed partial class Fight
                 var rider = build.Riders[index];
                 var type = RiderType(rider, attack);
                 var dice = build.RiderDiceMean[index] * (crit && rider.CritDoubles ? 2 : 1);
-                return (dice + rider.Damage.Flat) * Factor(target, type, attack.Magical, attack.Silvered, attack.Adamantine);
+                return (dice + rider.Damage.Flat) * Factor(target, type, AttackMagical(pc, attack, target), attack.Silvered, attack.Adamantine) * // Stage 2 hook (ANTI): magic lost in a field
+                       SmiteFactor(pc, RiderMarkOf(pc, index), target); // Stage 2 hook (ANTI): a smite spell's cast check
             }
 
             case OptionKind.Reroll:
                 return (crit ? (build.Rulings.SavageAttackerOnCritDice ? attack.SavageGainCritAll : attack.SavageGain) : attack.SavageGain) *
-                       Factor(target, attack.Type, attack.Magical, attack.Silvered, attack.Adamantine);
+                       Factor(target, attack.Type, AttackMagical(pc, attack, target), attack.Silvered, attack.Adamantine); // Stage 2 hook (ANTI): magic lost in a field
             default:
             {
                 // A condition is worth what Advantage adds to the rest of this phase's attacks, times the chance it lands.
@@ -1176,11 +1550,39 @@ internal sealed partial class Fight
         }
     }
 
-    private double SavingThrowFail(Creature target, string ability, int dc, bool magical)
+    /// <summary>
+    /// Stage 3: <see cref="SpellShieldFactor"/> for a PC's spell attack, at the level the cast would resolve at: a paid plan
+    /// spell's cast level, an unpaid one's first-use level, else the attack's own (as <see cref="AttackFactor"/> reads it).
+    /// </summary>
+    private double AttackShieldFactor(Creature pc, PcAttack attack, Creature target)
+    {
+        var level = pc.SlotState is { } slots && slots.Plan.AttackMark[attack.Index] is var mark && mark >= 0
+            ? slots.Paid[mark] ? slots.CastLevel[mark] : FirstUseLevel(pc, mark)
+            : SpellAttackLevel(attack);
+        return SpellShieldFactor(target, level, true, false);
+    }
+
+    /// <summary>
+    /// Stage 3: <see cref="SpellShieldFactor"/> for a magical save effect's share, at the level the gate would cast it at
+    /// (<c>SaveEffectBlocked</c>): a fresh funded cast's <paramref name="level"/> or its save cast level, else a cantrip's 0 or 1.
+    /// </summary>
+    private double SaveShieldFactor(Creature pc, PcBuild build, int s, Creature target, int level)
+    {
+        var mark = SaveMarkOf(pc, s);
+        var cast = mark >= 0 ? (level > 0 && FreshCast(pc, build, s) ? level : SaveCastLevel(pc, build, s)) : build.SaveEffects[s].IsCantrip ? 0 : 1;
+        return SpellShieldFactor(target, cast, false, false);
+    }
+
+    private double SavingThrowFail(Creature target, string ability, int dc, bool magical, bool advantage = false)
     {
         var index = CombatantTemplate.AbilityIndex(ability);
         var autoFail = index <= 1 && (target.Has(Cond.Paralyzed) || target.Has(Cond.Stunned) || target.Unconscious || target.Has(Cond.Petrified));
-        var advantage = (magical && target.T.MagicResistance) || (index == 1 && target.IsDodging);
+        if (!autoFail && magical && AutoSucceedsMagicalSave(target, magical)) // Stage 3 hook (FEAT-E): valued as the automatic success it is
+        {
+            return 0;
+        }
+
+        advantage = advantage || (magical && target.T.MagicResistance) || (index == 1 && target.IsDodging);
         var disadvantage = (index == 1 && target.Has(Cond.Restrained)) || ExhaustionDisadvantage(target);
         var bonus = target.T.Saves[index] + (index == 1 ? target.T.CoverBonus : 0) - ExhaustionPenalty(target);
         return SavingThrowOdds.FailChance(dc, bonus, D20.Resolve(advantage, disadvantage), autoFail: autoFail);
@@ -1192,7 +1594,7 @@ internal sealed partial class Fight
         var (advantage, disadvantage) = SourceModes(build, ctx, attack, line);
         advantage |= forceAdvantage || (line.IsMainTarget() && pc.VexTarget == target.Id);
         var mode = AttackMode(pc, target, attack.Melee, advantage, disadvantage, out var autoCrit, consume: false);
-        return Odds(attack.AttackBonus - PowerPenalty(build, attack, powerOn) - ExhaustionPenalty(pc), TargetArmorClass(target, attack), attack.CritMin,
+        return Odds(attack.AttackBonus - PowerPenalty(build, attack, powerOn) - ExhaustionPenalty(pc) - ItemBonusLost(pc, attack, target), TargetArmorClass(target, attack), attack.CritMin, // Stage 2 hook (ANTI): a magic weapon's bonus in a field
             mode, attack.A.Lucky, attack.A.ElvenAccuracy, attack.ToHitPmf, attack.OddsKey, autoCrit);
     }
 
@@ -1202,11 +1604,12 @@ internal sealed partial class Fight
         var state = pc.Pc!;
         var build = state.Build;
         var (hit, crit) = EstimateOdds(pc, ctx, attack, line, target, powerOn, forceAdvantage);
-        var factor = Factor(target, attack.Type, attack.Magical, attack.Silvered, attack.Adamantine);
-        var flat = attack.Flat[(int)line] + PowerBonus(build, attack, powerOn);
+        var magical = AttackMagical(pc, attack, target); // Stage 2 hook (ANTI): magic lost in a field
+        var factor = Factor(target, attack.Type, magical, attack.Silvered, attack.Adamantine);
+        var flat = attack.Flat[(int)line] + PowerBonus(build, attack, powerOn) - ItemBonusLost(pc, attack, target);
         var normal = (attack.DiceMean + flat) * factor;
         var critical = ((2 * attack.DiceMean) + flat) * factor;
-        var miss = attack.A.Mastery == V.Masteries.Graze && attack.A.AbilityModifier > 0 ? attack.A.AbilityModifier * factor : 0;
+        var miss = attack.A.Mastery == V.Masteries.Graze && attack.A.AbilityModifier > 0 && !target.T.IsObject ? attack.A.AbilityModifier * factor : 0;
         foreach (var r in attack.Riders)
         {
             var rider = build.Riders[r];
@@ -1215,7 +1618,8 @@ internal sealed partial class Fight
                 continue;
             }
 
-            var riderFactor = Factor(target, RiderType(rider, attack), attack.Magical, attack.Silvered, attack.Adamantine);
+            var riderFactor = Factor(target, RiderType(rider, attack), magical, attack.Silvered, attack.Adamantine) *
+                              RiderFactor(pc, build, r, target); // Stage 2 hook (ANTI): Hex or Hunter's Mark in a field
             var mean = build.RiderDiceMean[r];
             if (rider.When == V.When.OnCrit)
             {
@@ -1241,7 +1645,22 @@ internal sealed partial class Fight
         var value = 0.0;
         foreach (var a in attacks)
         {
-            value += AttackValue(pc, ctx, build.Attacks[a], line, target, powerOn);
+            var attack = build.Attacks[a];
+            var v = AttackValue(pc, ctx, attack, line, target, powerOn);
+            if (attack.A.IsSpell)
+            {
+                if (_fields is not null)
+                {
+                    v *= AttackFactor(pc, attack, target); // Stage 2 hook (ANTI): a spell attack valued × the field factor
+                }
+
+                if (SpellShieldedOpponents(pc))
+                {
+                    v *= AttackShieldFactor(pc, attack, target); // Stage 3 hook (FEAT-E): × 0 at a creature spell immunity covers
+                }
+            }
+
+            value += v;
         }
 
         return value;
@@ -1253,9 +1672,23 @@ internal sealed partial class Fight
         var value = 0.0;
         foreach (var a in state.BonusQueue)
         {
-            if (!build.Attacks[a].A.Offhand || ctx.AttackActionTaken || state.ActionQueue.Any(q => build.Attacks[q].Weapon))
+            if ((!build.Attacks[a].A.Offhand || ctx.AttackActionTaken || state.ActionQueue.Any(q => build.Attacks[q].Weapon)) && BonusAttackReady(pc, a))
             {
-                value += AttackValue(pc, ctx, build.Attacks[a], LineKind.BonusAction, target, ctx.PowerOn);
+                var v = AttackValue(pc, ctx, build.Attacks[a], LineKind.BonusAction, target, ctx.PowerOn);
+                if (build.Attacks[a].A.IsSpell)
+                {
+                    if (_fields is not null)
+                    {
+                        v *= AttackFactor(pc, build.Attacks[a], target); // Stage 2 hook (ANTI): a spell attack valued × the field factor
+                    }
+
+                    if (SpellShieldedOpponents(pc))
+                    {
+                        v *= AttackShieldFactor(pc, build.Attacks[a], target); // Stage 3 hook (FEAT-E): × 0 at a creature spell immunity covers
+                    }
+                }
+
+                value += v;
             }
         }
 
@@ -1263,10 +1696,17 @@ internal sealed partial class Fight
     }
 
     /// <summary>A save effect's expected total over the creatures it would catch (the policy's picks, or the area's count).</summary>
-    private double SaveEffectValue(Creature pc, PcBuild build, int s)
+    /// <param name="level">
+    /// The slot level a funded save effect is rolled at (Stage 2): its upcast dice join the mean. 0 (every build): none.
+    /// </param>
+    /// <param name="cap">Cap each creature's share at its HP + temp HP (an archetype with a slot plan, S1.2); builds never cap.</param>
+    private double SaveEffectValue(Creature pc, PcBuild build, int s, int level = 0, bool cap = false)
     {
         var effect = build.SaveEffects[s];
         var part = build.SaveDamage[s];
+        var (upcast, upcastType) = level > 0 && part is not null && SaveMarkOf(pc, s) is var mark && mark >= 0
+            ? UpcastMean(pc.SlotState!, mark, level)
+            : (0, DamageTypes.Typeless);
         var count = 0;
         var total = 0.0;
         foreach (var c in _c)
@@ -1279,11 +1719,27 @@ internal sealed partial class Fight
             count++;
             var fail = SavingThrowFail(c, effect.Ability, effect.Dc, effect.Magical);
             var mean = part is null ? 0 : part.Mean * Factor(c, part.Type, effect.Magical);
+            if (upcast > 0)
+            {
+                mean += upcast * Factor(c, upcastType, effect.Magical);
+            }
+
             var evasion = Evades(c, effect.Ability, effect.OnSuccess);
             var onFail = evasion ? mean / 2 : mean;
             var onSuccess = effect.OnSuccess == V.OnSuccess.Half && !evasion ? mean / 2 : 0;
             var conditionValue = build.SaveCondition[s] is { } condition ? ConditionValue(c, condition.Condition) : 0;
-            total += (fail * (onFail + conditionValue)) + ((1 - fail) * onSuccess);
+            var share = (fail * (onFail + conditionValue)) + ((1 - fail) * onSuccess);
+            if (_fields is not null && effect.Magical)
+            {
+                share *= SaveEffectFactor(pc, build, s, c, level); // Stage 2 hook (ANTI): a magical save effect valued × the field factor
+            }
+
+            if (effect.Magical && SpellShieldedOpponents(pc))
+            {
+                share *= SaveShieldFactor(pc, build, s, c, level); // Stage 3 hook (FEAT-E): × 0 at a creature spell immunity covers
+            }
+
+            total += cap ? Capped(c, share) : share;
         }
 
         if (count == 0)
@@ -1398,7 +1854,10 @@ internal sealed partial class Fight
         {
             foreach (var a in state.BonusQueue)
             {
-                bonus += AttackValue(pc, ctx, build.Attacks[a], LineKind.BonusAction, target, on);
+                if (BonusAttackReady(pc, a))
+                {
+                    bonus += AttackValue(pc, ctx, build.Attacks[a], LineKind.BonusAction, target, on);
+                }
             }
 
             foreach (var e in build.BonusExtras)

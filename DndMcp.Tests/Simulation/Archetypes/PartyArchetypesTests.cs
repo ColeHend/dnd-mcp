@@ -206,7 +206,7 @@ public sealed class PartyArchetypesTests
             var summary = ArchetypeCatalog.Build(name, level, edition).Summary;
 
             Assert.StartsWith($"{char.ToUpperInvariant(name[0])}{name[1..]} ({edition}) level {level}: ", summary);
-            Assert.DoesNotContain(ArchetypeParts.NoUpcasting, summary, StringComparison.Ordinal);
+            Assert.DoesNotContain("full day's slots", summary, StringComparison.Ordinal);
             Assert.DoesNotContain("\n", summary, StringComparison.Ordinal);
 
             // Stage 1, 1.4 (D13): the routine and what is left out, without the notes that only explain the routine's

@@ -153,7 +153,8 @@ public sealed record SimulationReport
     /// <summary>
     /// At most <see cref="SimulationCaveats.Max"/> lines, each starting "Caveat: ", that say where these numbers are known
     /// to be off (contract Stage 1, 1.3): casters whose spells stop at 3rd level, low-level casters with only cantrips,
-    /// many enemies per party member, a member who cannot hurt an enemy. The host prints them under the headline, where a
+    /// many enemies per party member, a member who cannot hurt an enemy, an enemy with a feature the simulator skips (Stage 2
+    /// item 2.7). The host prints them under the headline, where a
     /// model reads before it quotes a figure. Not in the JSON (the goldens pin the engine's figures, not the wording).
     /// </summary>
     [JsonIgnore]
@@ -167,8 +168,82 @@ public sealed record SimulationReport
     [JsonIgnore]
     public string Start { get; init; } = FreshStart;
 
+    /// <summary>
+    /// The party archetypes' weapons when the call chose other than the default (<c>magic_weapons</c> "none", "+1", "+2" or
+    /// "+3"; Stage 2 item 2.6), which the header echoes ("party magic weapons +2"); null for "by_level", so a default run
+    /// serializes exactly as it did before the parameter existed (<c>SimulationGoldenTests</c>).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MagicWeapons { get; init; }
+
+    /// <summary>
+    /// The same fights with the enemies on the other targeting policy (<see cref="SimulationSpec.Sensitivity"/>, Stage 2
+    /// item 2.8), or why that pass was skipped; null when it was not asked for (the Domain's default), so a report serializes
+    /// exactly as it did before the pass existed (<c>SimulationGoldenTests</c>). The host prints it under the rounds.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SensitivityReport? Sensitivity { get; init; }
+
+    /// <summary>
+    /// Lines of <see cref="Assumptions"/> that say nothing about this fight (plan D13: the out-of-lair line with no legendary
+    /// creature, the monster spells line with no monster spell, the escape line with nothing that restrains with an escape
+    /// DC). The host leaves them out of the text; <see cref="Assumptions"/> keeps them, so the JSON does not change.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> IdleAssumptions { get; init; } = [];
+
+    /// <summary>
+    /// Policy echo rows (by name) that name something no fighting creature has: <c>legendary_resistance</c> with no Legendary
+    /// Resistance (Stage 3 S6). The host leaves them out of the text; <see cref="Policies"/> keeps them, so the JSON does not
+    /// change.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> IdlePolicies { get; init; } = [];
+
+    /// <summary>
+    /// Assumption lines the host prints in a shorter form: the key is a line of <see cref="Assumptions"/>, the value what is
+    /// printed in its place (Stage 3 S6: the monster behaviour line without its sentence about conditions when no stat-block
+    /// monster imposes one). Empty by default; <see cref="Assumptions"/> keeps the whole line, so the JSON does not change.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, string> ShortAssumptions { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// Notes on how to read this run that are not caveats (Stage 2 item 2.7): the solo note
+    /// (<see cref="SimulationCaveats.SoloNote"/>), when one monster against a level 3-8 party came out easier than its XP
+    /// label. The host prints them in the notes, after the Read as lines. Not in the JSON, like the caveats.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> RunNotes { get; init; } = [];
+
     /// <summary>The start line of a fight nobody's entry or live state changes.</summary>
     public const string FreshStart = "Everyone starts at full HP with every resource, as in a fresh fight after a long rest.";
+}
+
+/// <summary>
+/// The sensitivity pass (Stage 2 item 2.8, D6): fights 1 to <see cref="Fights"/> of the run again, on the same seeds, with
+/// the enemies on <see cref="EnemyPolicy"/> instead of the run's policy. When the work the run left was too little for it,
+/// <see cref="Skipped"/> is true and the counts are 0: the pass is skipped, never refused (D6: the fights get the budget first).
+/// </summary>
+public sealed record SensitivityReport
+{
+    /// <summary>The enemies' targeting policy of the pass: "focus_fire", or "spread" when the run used focus_fire.</summary>
+    public required string EnemyPolicy { get; init; }
+
+    /// <summary>The pass did not run: the run's own fights left too little of the work budget for it.</summary>
+    public bool Skipped { get; init; }
+
+    /// <summary>Fights the pass ran (the run's own count, or 0 when skipped).</summary>
+    public int Fights { get; init; }
+
+    /// <summary>P(party wins) in the pass, with its Wilson 95% interval.</summary>
+    public required Proportion PartyWins { get; init; }
+
+    /// <summary>P(party defeated) in the pass.</summary>
+    public required Proportion PartyDefeated { get; init; }
+
+    /// <summary>P(draw at the round cap) in the pass.</summary>
+    public required Proportion Draw { get; init; }
 }
 
 /// <summary>One policy echoed: its field, its value and what the value means.</summary>

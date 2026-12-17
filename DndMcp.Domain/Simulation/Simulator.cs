@@ -90,6 +90,8 @@ public static class Simulator
             planned = Math.Min(maxFights, done + SimulationLimits.PrecisionBatch);
         }
 
+        var sensitivity = run.Sensitivity is { } other ? Sensitivity(run, other, seed, done, ct, progress, maxThreads) : null;
+
         // Precision mode accepts a replay up to 100,000 but may stop sooner (reached, or at the work limit). Fight i is a
         // pure function of (seed, i), so a replay past the fights run is still shown: skipping it left the replay out
         // without a word.
@@ -103,8 +105,112 @@ public static class Simulator
             replayLog = log.Finish(ReplaySummary(fight, replayed.Value, replay));
         }
 
-        return BuildReport(run, seed, done, total, reached, run.Precision is null ? null : maxFights, replayLog, replayed);
+        return BuildReport(run, seed, done, total, reached, run.Precision is null ? null : maxFights, replayLog, replayed) with
+        {
+            Sensitivity = sensitivity,
+        };
     }
+
+    /// <summary>
+    /// The sensitivity pass (Stage 2 item 2.8, D6): fights 0 to <paramref name="fights"/> − 1 again, on the same seeds, with
+    /// the enemies on the other targeting policy (<paramref name="other"/>, a copy of the run's setup sharing its
+    /// templates). It is a pass of its own after the run's fights, with its own tally, so the run's figures are the same
+    /// with it or without it. With a comparison it fights only the baseline: it is about the fight, not the feature.
+    /// <para>
+    /// The fights get the work budget first and the pass only what they left (D6: never a refusal): it runs when its
+    /// fights × combatants × round cap fit in <see cref="SimulationLimits.WorkBudget"/> less the work the run spent, else it
+    /// is skipped and the report says so. Progress goes on from the run's fights, out of twice as many.
+    /// </para>
+    /// </summary>
+    private static SensitivityReport Sensitivity(PreparedRun run, FightSetup other, ulong seed, int fights, CancellationToken ct,
+                                                 IProgress<(int Completed, int Total)>? progress, int? maxThreads)
+    {
+        var none = SimulationStatistics.Wilson(0, 0);
+        if (!SensitivityFits(run, fights))
+        {
+            return new SensitivityReport { EnemyPolicy = other.EnemyTargeting, Skipped = true, PartyWins = none, PartyDefeated = none, Draw = none };
+        }
+
+        var threads = maxThreads is > 0 ? maxThreads.Value : Environment.ProcessorCount;
+        var size = ChunkFights(SensitivityWork(run), fights, threads);
+        var chunks = (fights + size - 1) / size;
+        var gate = new object();
+        var completed = fights;
+        long wins = 0, defeats = 0, draws = 0;
+        var options = new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = maxThreads is > 0 ? maxThreads.Value : -1 };
+        try
+        {
+            Parallel.For(
+                0,
+                chunks,
+                options,
+                () => (Fight: new Fight(other), Wins: 0L, Defeats: 0L, Draws: 0L),
+                (chunk, _, worker) =>
+                {
+                    var from = chunk * size;
+                    var to = Math.Min(fights, from + size);
+                    for (var i = from; i < to; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        switch (worker.Fight.Run(IterationSeed(seed, i)).Outcome)
+                        {
+                            case SimulationValues.Outcomes.PartyWins:
+                                worker.Wins++;
+                                break;
+                            case SimulationValues.Outcomes.PartyDefeated:
+                                worker.Defeats++;
+                                break;
+                            default:
+                                worker.Draws++;
+                                break;
+                        }
+                    }
+
+                    if (progress is not null)
+                    {
+                        lock (gate)
+                        {
+                            completed += to - from;
+                            progress.Report((completed, 2 * fights));
+                        }
+                    }
+
+                    return worker;
+                },
+                worker =>
+                {
+                    lock (gate)
+                    {
+                        wins += worker.Wins;
+                        defeats += worker.Defeats;
+                        draws += worker.Draws;
+                    }
+                });
+        }
+        catch (AggregateException ex) when (ex.InnerExceptions.Count == 1)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions[0]).Throw();
+        }
+
+        return new SensitivityReport
+        {
+            EnemyPolicy = other.EnemyTargeting,
+            Fights = fights,
+            PartyWins = SimulationStatistics.Wilson(wins, fights),
+            PartyDefeated = SimulationStatistics.Wilson(defeats, fights),
+            Draw = SimulationStatistics.Wilson(draws, fights),
+        };
+    }
+
+    /// <summary>
+    /// Whether the sensitivity pass over <paramref name="fights"/> fights fits the work the run left: its fights × combatants
+    /// × round cap (the baseline only, never × 2) at most <see cref="SimulationLimits.WorkBudget"/> less the run's own work.
+    /// </summary>
+    internal static bool SensitivityFits(PreparedRun run, int fights) =>
+        (long)fights * SensitivityWork(run) <= SimulationLimits.WorkBudget - ((long)fights * FightWork(run));
+
+    // One sensitivity fight's work at most: the baseline's, as a comparison's variant is not fought again.
+    private static long SensitivityWork(PreparedRun run) => (long)run.Combatants * run.Setup.RoundCap;
 
     /// <summary>
     /// Fight i's seed (0-based): SplitMix64(master ⊕ i·φ), a pure function of the master seed and i, which the generator
@@ -244,6 +350,7 @@ public static class Simulator
                         var iterationSeed = IterationSeed(seed, i);
                         var outcome = worker.Baseline.Run(iterationSeed);
                         var baseline = worker.Tally.Add(outcome, worker.Baseline.Creatures);
+                        worker.Tally.Fields?.Add(worker.Baseline); // Stage 2 hook (ANTI): the fight's field counts, only with fields
                         if (worker.Variant is { } variant)
                         {
                             var variantOutcome = variant.Run(iterationSeed);
@@ -288,6 +395,25 @@ public static class Simulator
             var state = c.Dead ? "dead" : c.Down ? (c.Stable ? "0 HP, stable" : "0 HP, dying") : $"{c.Hp}/{c.MaxHp} HP";
             lines.Add($"- {c.Label} ({(c.Side == 0 ? "party" : "enemy")}): {state}; dealt {c.DealtRaw} ({c.DealtEffective} effective), took {c.TakenRaw}" +
                       $"{(c.Kills > 0 ? $", {c.Kills} kill{(c.Kills == 1 ? "" : "s")}" : "")}{(c.LegendaryResistanceSpent > 0 ? $", Legendary Resistance ×{c.LegendaryResistanceSpent}" : "")}");
+        }
+
+        if (fight.Antimagic is { } field)
+        {
+            for (var i = 0; i < field.Objects.Length; i++)
+            {
+                var obj = field.Objects[i];
+                var state = field.DestroyedRound[i] > 0 ? $"destroyed in round {field.DestroyedRound[i]}" : field.Carried[i] ? "carried, not destroyed" : "not destroyed";
+                var burst = string.Empty;
+                if (field.Plan.Bursts[i] is not null && field.DestroyedRound[i] > 0)
+                {
+                    burst = obj.BurstCaught == 0
+                        ? "; its burst caught no one"
+                        : $"; its burst caught {obj.BurstCaught} and removed {obj.BurstRemoved} HP" +
+                          $"{(obj.BurstDropped > 0 ? $", dropping {obj.BurstDropped} to 0 HP" : "")}{(obj.BurstKilled > 0 ? $", killing {obj.BurstKilled}" : "")}";
+                }
+
+                lines.Add($"- {obj.Label} ({(obj.Side == 0 ? "party" : "enemy")} object): {state}{burst}");
+            }
         }
 
         return string.Join("\n", lines) + "\n";
@@ -375,8 +501,22 @@ public static class Simulator
             InputNotes = run.InputNotes ?? [],
             Caveats = SimulationCaveats.For(run, combatants, SimulationStatistics.Mean(tally.RoundsSum, tally.RoundsSquares, n).Mean),
             Start = run.Start ?? SimulationReport.FreshStart,
+            MagicWeapons = run.MagicWeapons,
+            IdleAssumptions = run.IdleAssumptions ?? [],
+            IdlePolicies = run.IdlePolicies ?? [],
+            ShortAssumptions = run.ShortAssumptions ?? new Dictionary<string, string>(),
+            // Stage 2 hook (ANTI): the antimagic notes, only with the input (each object's figures are in its line)
+            RunNotes = [.. AntimagicReport.WithNotes(SimulationCaveats.RunNotes(run, SimulationStatistics.Wilson(tally.Defeats, n)), tally.Fields), .. BurstReport.Notes(run, tally)],
         };
     }
+
+    /// <summary>
+    /// A spell pool's resource name: "spell slots (slot:3)" for a slot level, as monsters' pools have always been named (so
+    /// their serialized names do not change), and "Mystic Arcanum (arcanum:6)" for a warlock's arcanum (Stage 2 item R2.5),
+    /// which is not a spell slot. The host prints both as one line per creature.
+    /// </summary>
+    internal static string PoolLabel(string pool) =>
+        pool.StartsWith("arcanum:", StringComparison.Ordinal) ? $"Mystic Arcanum ({pool})" : $"spell slots ({pool})";
 
     /// <summary>
     /// One entry's report, per creature: shares and means over fights × copies, each mean's interval from each fight's
@@ -451,7 +591,7 @@ public static class Simulator
 
         for (var i = 0; i < pools.Length; i++)
         {
-            usage.Add(new ResourceUsage($"spell slots ({template.PoolNames[i]})", start?.PoolSlotsOf(i, template.PoolSizes[i]) ?? template.PoolSizes[i], Per(pools[i])));
+            usage.Add(new ResourceUsage(PoolLabel(template.PoolNames[i]), start?.PoolSlotsOf(i, template.PoolSizes[i]) ?? template.PoolSizes[i], Per(pools[i])));
         }
 
         return new CombatantReport

@@ -88,11 +88,18 @@ public sealed class CampaignDatabase : IDisposable
     /// <param name="path">campaigns.db (made absolute; nothing is opened or created here).</param>
     /// <param name="time">The clock for timestamps, backup names and the daily backup (tests pass a manual one).</param>
     /// <param name="logger">Warnings that must not block a write (a failed daily backup, no WAL, retention failures).</param>
-    public CampaignDatabase(string path, TimeProvider time, ILogger<CampaignDatabase>? logger = null)
+    /// <param name="writeRefusal">
+    /// Set when a <c>DND_MCP_DATA_DIR</c> or <c>DND_MCP_DB</c> override was ignored, so <paramref name="path"/> may not be
+    /// the file the user meant (the 2026-12-13 incident: a relative path made a probe write into the real campaigns.db).
+    /// The text is then the refusal of every write, of creating the file and of migrating it. Reads of an existing, current
+    /// file still work.
+    /// </param>
+    public CampaignDatabase(string path, TimeProvider time, ILogger<CampaignDatabase>? logger = null, string? writeRefusal = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(time);
         Path = System.IO.Path.GetFullPath(path);
+        WriteRefusal = string.IsNullOrWhiteSpace(writeRefusal) ? null : writeRefusal;
         Time = time;
         _logger = logger;
         Backups = new CampaignBackups(this, logger);
@@ -100,6 +107,9 @@ public sealed class CampaignDatabase : IDisposable
 
     /// <summary>The campaigns.db file.</summary>
     public string Path { get; }
+
+    /// <summary>Why every write is refused (an ignored data-path override), or null when writes are allowed.</summary>
+    public string? WriteRefusal { get; }
 
     /// <summary>True when the file exists (it may still need migrating).</summary>
     public bool Exists => File.Exists(Path);
@@ -205,6 +215,7 @@ public sealed class CampaignDatabase : IDisposable
     private void Attempt()
     {
         BeforeEachAttempt?.Invoke();
+        RefuseCreateOrMigrate();
         var directory = System.IO.Path.GetDirectoryName(Path)!;
         try
         {
@@ -232,6 +243,34 @@ public sealed class CampaignDatabase : IDisposable
         if (!existed)
         {
             _createdOn = Today();
+        }
+    }
+
+    // With an ignored override (WriteRefusal), creating the file and migrating it are writes, so they are refused; an
+    // existing file at the current schema is only read. A newer or damaged file falls through to the usual messages.
+    private void RefuseCreateOrMigrate()
+    {
+        if (WriteRefusal is null)
+        {
+            return;
+        }
+
+        if (!File.Exists(Path) || new FileInfo(Path).Length == 0)
+        {
+            throw new CampaignStoreUnavailableException(WriteRefusal);
+        }
+
+        try
+        {
+            using var connection = OpenConnection(SqliteOpenMode.ReadWrite);
+            if (CampaignDbMigrator.UserVersion(connection, null) < CampaignDbMigrator.LatestVersion)
+            {
+                throw new CampaignStoreUnavailableException(WriteRefusal);
+            }
+        }
+        catch (SqliteException ex) when (Unavailable(ex) is { } message)
+        {
+            throw new CampaignStoreUnavailableException(message, ex);
         }
     }
 
@@ -301,6 +340,7 @@ public sealed class CampaignDatabase : IDisposable
     public T Write<T>(Func<SqliteConnection, SqliteTransaction, T> work, bool dryRun = false)
     {
         ArgumentNullException.ThrowIfNull(work);
+        RefuseWrite();
         EnsureReady();
         _writeLock.Wait();
         try
@@ -324,6 +364,7 @@ public sealed class CampaignDatabase : IDisposable
     public async Task<T> WriteAsync<T>(Func<SqliteConnection, SqliteTransaction, T> work, bool dryRun = false, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(work);
+        RefuseWrite();
         EnsureReady();
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -334,6 +375,14 @@ public sealed class CampaignDatabase : IDisposable
         finally
         {
             _writeLock.Release();
+        }
+    }
+
+    private void RefuseWrite()
+    {
+        if (WriteRefusal is { } refusal)
+        {
+            throw new CampaignStoreUnavailableException(refusal);
         }
     }
 

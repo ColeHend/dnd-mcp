@@ -316,14 +316,9 @@ public sealed class ArchetypeClassRulesTests
     }
 
     [Theory]
-    // The area spells: dice, save, targets by the DMG table, uses = slots of the spell's level or higher (full caster).
-    // archetype, level, spell, dice, save, targets, uses (null: one cast a fight, no uses)
-    [InlineData("wizard", 5, "Fireball", "8d6", "dex", 4, 2)]
-    [InlineData("wizard", 9, "Fireball", "8d6", "dex", 4, 7)]
-    [InlineData("wizard", 20, "Fireball", "8d6", "dex", 4, 15)]
-    [InlineData("sorcerer", 5, "Lightning Bolt", "8d6", "dex", 4, 2)]
-    [InlineData("bard", 3, "Shatter", "3d8", "con", 2, 2)]
-    [InlineData("bard", 5, "Shatter", "3d8", "con", 2, 5)]
+    // The area spells the definition itself carries: dice, save, targets by the DMG table; no uses (the slot plan pays for
+    // them). Stage 2 (WIRE X2) removed the definition's Fireball, Lightning Bolt and Shatter: those are slot spells now.
+    // archetype, level, spell, dice, save, targets, uses (null: no uses)
     [InlineData("cleric", 5, "Spirit Guardians", "3d8", "wis", 3, null)]
     [InlineData("druid", 5, "Call Lightning", "3d10", "dex", 1, null)]
     public void AreaSpells_FromTheirLevel_WithTheClassSlots(string name, int level, string spell, string dice, string save, int targets, int? uses)
@@ -338,12 +333,9 @@ public sealed class ArchetypeClassRulesTests
     }
 
     [Theory]
-    // Each area spell arrives with the class's first slot of its level: 3rd at 5, Shatter's 2nd at 3.
-    [InlineData("wizard", "Fireball", 5)]
-    [InlineData("sorcerer", "Lightning Bolt", 5)]
+    // Each area spell arrives with the class's first 3rd-level slot, at 5.
     [InlineData("cleric", "Spirit Guardians", 5)]
     [InlineData("druid", "Call Lightning", 5)]
-    [InlineData("bard", "Shatter", 3)]
     public void AreaSpells_ArriveWithTheirSlotLevel(string name, string spell, int firstLevel)
     {
         foreach (var edition in Editions)
@@ -450,7 +442,9 @@ public sealed class ArchetypeClassRulesTests
 
         Assert.Equal(["Fire Bolt"], now.AdvantageSources.Single().Attacks);
         Assert.Contains(now.SetupCosts, s => s.Source.Name == "Innate Sorcery");
-        Assert.Equal(old.SaveEffects.Single(s => s.Source.Name == "Lightning Bolt").Dc + 1, now.SaveEffects.Single(s => s.Source.Name == "Lightning Bolt").Dc);
+        // The DC +1 is the slot plan's now (WIRE X1): the definition's Lightning Bolt went with the plan's slot spells.
+        Assert.Equal(("Innate Sorcery", 1), SlotPlans.For("sorcerer", 5, "2024")!.DcBonusWhileActive);
+        Assert.Null(SlotPlans.For("sorcerer", 5, "2014")!.DcBonusWhileActive);
         Assert.Empty(old.AdvantageSources);
     }
 

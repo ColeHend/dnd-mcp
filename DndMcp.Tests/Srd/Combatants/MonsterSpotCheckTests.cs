@@ -107,7 +107,11 @@ public sealed class MonsterSpotCheckTests
         var rays = Action(dragon, "Fiery Rays");
         Assert.Equal((V.ActionKinds.UseActions, true, "Scorching Ray"), (rays.Kind, rays.OncePerRound, Assert.Single(rays.Uses).ActionName));
         Assert.Equal((false, "Rend"), (Action(dragon, "Pounce").OncePerRound, Assert.Single(Action(dragon, "Pounce").Uses).ActionName));
-        Assert.Equal(V.ActionKinds.NotModelled, Action(dragon, "Commanding Presence").Kind);
+        // Stage 3 (F4): the legendary Commanding Presence casts Command, which is now simulated (2024 SRD "Command": Wis save, Grovel).
+        var presence = Action(dragon, "Commanding Presence");
+        Assert.Equal((V.ActionKinds.UseActions, "Command"), (presence.Kind, Assert.Single(presence.Uses).ActionName));
+        var command = Action(dragon, "Command");
+        Assert.Equal((V.ActionKinds.Save, "wis", V.Conditions.Prone, true), (command.Kind, command.Save!.Ability, command.Condition!.Condition, command.Condition.LosesTurns));
         Assert.Equal(V.OnSuccess.Half, Action(dragon, "Fire Breath").Save!.OnSuccess);
     }
 
@@ -127,7 +131,12 @@ public sealed class MonsterSpotCheckTests
         var disrupt = Action(lich, "Disrupt Life");
         Assert.Equal((3, V.OnSuccess.Half, "6d6 necrotic"), (disrupt.LegendaryCost, disrupt.Save!.OnSuccess, Dice(disrupt.Damage)));
         Assert.Equal("Ray of Frost", Assert.Single(Action(lich, "Cantrip").Uses).ActionName);
-        Assert.Contains(lich.Warnings, w => w.Where == "Spellcasting" && w.Message.Contains("Counterspell", StringComparison.Ordinal));
+        // Stage 3 (F6): Counterspell is a reaction (2014 SRD lich: 3rd level, spell save DC 20, +12 to hit, Int +5), no longer a warning.
+        var counter = Assert.Single(lich.Reactions, r => r.Kind == V.ActionKinds.Counter);
+        Assert.Equal((V.ActionSlots.Reaction, 3, 20, 5, "slot:3"), (counter.Slot, counter.SpellLevel, counter.CounterDc, counter.CounterCheckBonus, counter.Usage.Pool));
+        Assert.DoesNotContain(lich.Warnings, w => w.Message.Contains("Counterspell", StringComparison.Ordinal));
+        var stun = Action(lich, "Power Word Stun");
+        Assert.Equal((V.ActionKinds.AutoHit, 150, V.Conditions.Stunned, V.Durations.SaveEnds), (stun.Kind, stun.ConditionAtOrBelowHp, stun.Condition!.Condition, stun.Condition.Duration));
         Assert.DoesNotContain(lich.Warnings, w => w.Code == V.WarningCodes.DataConflict);
         var touch = Action(lich, "Paralyzing Touch");
         Assert.Equal((V.Conditions.Paralyzed, V.Durations.SaveEnds, 18), (touch.OnHit[0].Condition!.Condition, touch.OnHit[0].Condition!.Duration, touch.OnHit[0].Save!.Dc));
@@ -277,6 +286,18 @@ public sealed class MonsterSpotCheckTests
             kraken.Legendary!.Actions.Where(a => a.Name.StartsWith("Tentacle Attack", StringComparison.Ordinal)).Select(a => a.Name).Order());
     }
 
+    /// <summary>Review FS6: the 2024 vampire's Charm ends on any damage here, while its text says its own Bite does not.</summary>
+    [Theory]
+    [InlineData("vampire-vampire")]
+    [InlineData("vampire-bat")]
+    [InlineData("vampire-mist")]
+    public void Vampire_2024_CharmWarnsThatItsBiteWouldEndIt(string slug)
+    {
+        var vampire = Block("2024", slug);
+        Assert.Contains(vampire.Warnings, w => w.Code == V.WarningCodes.Approximated && w.Where == "Charm Person"
+            && w.Message == "Any damage ends it here; the text says the vampire's Bite does not.");
+    }
+
     [Fact]
     public void Kraken_2024_SwallowIsApproximatedAsRestrainedWithAcidEachTurn()
     {
@@ -366,7 +387,7 @@ public sealed class MonsterSpotCheckTests
     [InlineData("ancient-silver-dragon", null)]
     [InlineData("deva", null)]
     [InlineData("adult-copper-dragon", "Spells not cast by the simulator: Greater Restoration (ends conditions).")]
-    [InlineData("couatl", "Spells not cast by the simulator: Greater Restoration (ends conditions); Sleep (puts creatures to sleep).")]
+    [InlineData("couatl", "Spells not cast by the simulator: Greater Restoration (ends conditions).")] // Sleep is simulated since Stage 3
     public void Shapechange_LimitedToBeastOrHumanoid_IsADisguiseWithNoCombatEffect(string slug, string? remaining)
     {
         var block = Block("2024", slug);
@@ -686,13 +707,13 @@ public sealed class MonsterSpotCheckTests
     }
 
     [Theory]
-    [InlineData("2024", "boar", "Gore", "the target takes an extra 3 (1d6) Piercing damage and has the Prone condition.")]
+    [InlineData("2024", "phase-spider", "Bite", "the target becomes Stable, and it has the Poisoned condition for 1 hour.")]
     [InlineData("2024", "incubus", "Nightmare", "or until a creature within 5 feet of it takes an action to wake it.")]
     public void ConditionalRun_ALongSentence_TheWarningKeepsTheEffectAtItsEnd(string edition, string slug, string name, string quoted)
     {
-        // "If the target is a Medium or smaller creature and the boar moved 20+ feet straight toward it immediately
-        // before the hit, the target takes an extra 3 (1d6) Piercing damage and has the Prone condition." A conditional
-        // sentence names what it does last, so a quote cut at its start's length would report the test, not the effect.
+        // "If this damage reduces the target to 0 Hit Points, the target becomes Stable, and it has the Poisoned condition
+        // for 1 hour." A conditional sentence names what it does last, so a quote cut at its start's length would report the
+        // test, not the effect. (The 2024 boar's charge sentence used to be this example; it is a charge rider since Stage 3.)
         var block = Block(edition, slug);
 
         Assert.Contains(block.Warnings, w => w.Where.EndsWith(name, StringComparison.Ordinal) && w.Code == V.WarningCodes.NotModelled && w.Message.Contains(quoted, StringComparison.Ordinal));

@@ -79,6 +79,8 @@ internal static partial class ToolArgumentGuard
                 {
                     continue;
                 }
+
+                schema = Spliced(method, shapeOf, schema);
             }
             else if (checkedAs?.GetValueOrDefault(name) is { } checkedAttribute)
             {
@@ -89,11 +91,16 @@ internal static partial class ToolArgumentGuard
 
                 schema = SchemaOf(checkedAttribute.Type);
             }
+            else
+            {
+                schema = Spliced(method, name, schema);
+            }
 
             var before = notes.Count;
             try
             {
                 var node = RepairNode(JsonNodeOf(value), schema, $"argument '{name}'", notes);
+                RepairSpecs(name, node, notes);
                 if (notes.Count > before)
                 {
                     repaired.Add((name, JsonSerializer.SerializeToElement(node)));

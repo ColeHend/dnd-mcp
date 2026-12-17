@@ -11,8 +11,9 @@ namespace DndMcp.Domain.Simulation.Archetypes;
 ///
 /// <para>
 /// <b>What an archetype is.</b> One honest, simple build per class and edition: the class's signature damage routine,
-/// one limited area or big spell for full casters, a heal for healers, and the defensive features the DSL can say
-/// (Rage's resistances), with step values for everything that changes by level. The shared rules are stated once and
+/// a caster's slot spells (<see cref="SlotPlans"/>: a full day's slots, the best-value spell each turn), a heal for
+/// healers, and the defensive features the DSL can say (Rage's resistances), with step values for everything that changes
+/// by level. The shared rules are stated once and
 /// hold for every class: the standard array with +2/+1 and the ASIs in a fixed order (<see cref="AbilityTrack"/>), hit
 /// points from the hit die's maximum then its average plus Con (<see cref="ArchetypeHitPoints"/>), armour by the DMG's
 /// wealth tiers (<see cref="ArmorPlan"/>), a +1 weapon from 11 (<see cref="ArchetypeParts"/>). No subclasses, feats
@@ -48,8 +49,11 @@ public static class ArchetypeCatalog
     public const string SharedRules =
         "Party archetypes: no subclass, feats, species traits or magic items (but a +1 weapon from 11); standard array, +2 " +
         "primary and +1 second, fixed ASIs (+1/+1, primary to 20, then second); HP: hit die maximum at 1, then average, plus " +
-        "Con; armour: starting kit at 1-4, the best up to 500 gp at 5-10, any mundane from 11; spells at their own level " +
-        "(no upcasting).";
+        "Con; armour: starting kit at 1-4, the best up to 500 gp at 5-10, any mundane from 11; casters start with a full day's " +
+        "slots and cast the best-value spell each turn (upcast when that pays); casters with Shield or a heal keep one " +
+        "lowest slot for it.";
+
+    private const string MoonDruid = "Circle of the Moon";
 
     /// <summary>An example a refusal gives.</summary>
     public const string Example = "{\"archetype\": \"cleric\", \"level\": 5, \"edition\": \"2024\"}";
@@ -82,10 +86,19 @@ public static class ArchetypeCatalog
         var named = ArchetypeSubclasses.ClassIn(archetype);
         if (ArchetypeSubclasses.Find(archetype) is { } subclass && (named is null || named == subclass.Class))
         {
+            // The Moon druid has no features to add: its forms are what the archetype's Wild Shape cannot model (review S21).
+            if (subclass.Subclass == MoonDruid)
+            {
+                return $"archetype \"{DslText.Echo(archetype)}\" names a druid subclass ({MoonDruid}), and archetypes are subclass-free: " +
+                       "\"archetype\": \"druid\" plays a plain druid with base Wild Shape (Wolf, Ape, then Giant Spider or Brown Bear); " +
+                       $"{MoonDruid}'s forms cannot be modelled, and features apply only out of beast form. Run the plain druid and say so.";
+            }
+
             return $"archetype \"{DslText.Echo(archetype)}\" names a {subclass.Class} subclass ({subclass.Subclass}), and archetypes are subclass-free: " +
                    $"\"archetype\": \"{subclass.Class}\" plays a plain {subclass.Class}, leaving out the {subclass.Subclass} features, feats, " +
-                   "species traits and magic items (it gets only a +1 weapon, from level 11). To include those features, give a build instead (as balance_dpr takes " +
-                   $"it, with hp and ac): the {subclass.Class}'s attacks plus a modifier for each feature, and say which you modelled.";
+                   "species traits and magic items (it gets only a +1 weapon, from level 11). To include those features, keep " +
+                   $"\"archetype\": \"{subclass.Class}\" and add \"features\": [{{\"name\": \"{subclass.Subclass}\", \"attacks\": [...], \"modifiers\": [...]}}] " +
+                   "(each as balance_compare's feature; the archetype keeps its ability score increases), and say which you modelled.";
         }
 
         var nearest = named ?? SimulationInput.Nearest(Names, SimulationInput.Key(archetype));
@@ -138,69 +151,79 @@ public static class ArchetypeCatalog
     }
 
     /// <summary>
-    /// The modifiers of an archetype whose uses are its spell slots (<see cref="SlotFundedUse"/>), for a fight resumed from
-    /// a live tracker: empty for an unknown name or a class that casts nothing from its slots here.
+    /// Every spell the 0.7.1 archetypes cast once a fight from a slot, by name, one entry per name: how a sheet's
+    /// sim_profile modifier or attack of the same name (case and spacing ignored) is read when a fight is resumed. By
+    /// edition, because the editions differ: 2024's Hunter's Mark is Favored Enemy's free cast, 2014's a slot.
     /// </summary>
-    /// <param name="edition">"2014" or "2024"; null or unknown: <see cref="DslValues.Editions.Default"/>.</param>
-    public static IReadOnlyList<SlotFundedUse> SlotFunded(string? archetype, string? edition)
-    {
-        if (!TryMatch(archetype, out var name))
-        {
-            return [];
-        }
+    /// <remarks>
+    /// Frozen at 0.7.1 (Stage 2, WIRE X2): the archetypes now spend real slot pools (<see cref="SlotPlans"/>), so nothing
+    /// of theirs reads this list any more, but sheets' sim_profile builds are DSL builds with no pools and still match their
+    /// modifier names against it. A test pins it.
+    /// </remarks>
+    public static IReadOnlyList<SlotCastSpell> SlotCastSpells(string? edition) =>
+        Canonical(edition) == V.Editions.E2014 ? SpellsCastFromSlots2014 : SpellsCastFromSlots2024;
 
-        var canonical = edition is not null && V.Editions.Set.TryMatch(edition, out var matched) ? matched! : V.Editions.Default;
-        return Definitions.Value[(name, canonical)].SlotFunded;
-    }
+    private static readonly IReadOnlyList<SlotCastSpell> SpellsCastFromSlots2024 =
+    [
+        new("Call Lightning", 3), new("Hex", 1), new("Spirit Guardians", 3), new("Spiritual Weapon", 2),
+    ];
 
-    /// <summary>
-    /// The spells an archetype casts once a fight from a slot and keeps up (<see cref="SlotCastSpell"/>), its main spell
-    /// first, for a fight resumed from a live tracker: empty for an unknown name or a class that casts none such here.
-    /// </summary>
-    /// <param name="edition">"2014" or "2024"; null or unknown: <see cref="DslValues.Editions.Default"/>.</param>
-    public static IReadOnlyList<SlotCastSpell> SlotCast(string? archetype, string? edition)
-    {
-        if (!TryMatch(archetype, out var name))
-        {
-            return [];
-        }
-
-        return Definitions.Value[(name, Canonical(edition))].SlotCast;
-    }
-
-    /// <summary>
-    /// Every spell an archetype of <paramref name="edition"/> casts once a fight from a slot, by name, one entry per name:
-    /// how a sheet's sim_profile modifier or attack of the same name (case and spacing ignored) is read when a fight is
-    /// resumed. By edition, because the editions differ: 2024's Hunter's Mark is Favored Enemy's free cast, 2014's a slot.
-    /// </summary>
-    public static IReadOnlyList<SlotCastSpell> SlotCastSpells(string? edition) => SpellsCastFromSlots.Value[Canonical(edition)];
-
-    private static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<SlotCastSpell>>> SpellsCastFromSlots = new(() =>
-        V.Editions.Set.Values.ToDictionary(
-            e => e,
-            e => (IReadOnlyList<SlotCastSpell>)Definitions.Value.Where(d => d.Key.Edition == e).SelectMany(d => d.Value.SlotCast)
-                .GroupBy(u => DslValueSet.Key(u.Name), StringComparer.Ordinal)
-                .Select(g => g.First())
-                .OrderBy(u => u.Name, StringComparer.Ordinal)
-                .ToList(),
-            StringComparer.Ordinal));
+    private static readonly IReadOnlyList<SlotCastSpell> SpellsCastFromSlots2014 =
+    [
+        new("Call Lightning", 3), new("Hex", 1), new("Hunter's Mark", 1), new("Spirit Guardians", 3), new("Spiritual Weapon", 2),
+    ];
 
     private static string Canonical(string? edition) =>
         edition is not null && V.Editions.Set.TryMatch(edition, out var matched) ? matched! : V.Editions.Default;
 
     /// <summary>
-    /// Every spell an archetype casts from its slots, by modifier name, with the slots that fund it (no extra uses): how
-    /// a sheet's sim_profile modifier of the same name (case and spacing ignored) is read when a fight is resumed, since
-    /// the build DSL cannot say that a modifier's uses are slots. One entry per name; the editions agree on them.
+    /// Every spell the 0.7.1 archetypes cast from their slots, by modifier name, with the slots that funded it (no extra
+    /// uses): how a sheet's sim_profile modifier of the same name (case and spacing ignored) is read when a fight is
+    /// resumed, since the build DSL cannot say that a modifier's uses are slots. One entry per name; the editions agree.
+    /// Frozen at 0.7.1 like <see cref="SlotCastSpells"/>, for the same reason.
     /// </summary>
-    public static IReadOnlyList<SlotFundedUse> SlotFundedSpells => SpellsFundedBySlots.Value;
+    public static IReadOnlyList<SlotFundedUse> SlotFundedSpells { get; } =
+    [
+        new("Cure Wounds", 1, OrHigher: false), new("Divine Smite", 1, OrHigher: true), new("Fireball", 3, OrHigher: true),
+        new("Healing Word", 1, OrHigher: false), new("Lightning Bolt", 3, OrHigher: true), new("Shatter", 2, OrHigher: true),
+    ];
 
-    private static readonly Lazy<IReadOnlyList<SlotFundedUse>> SpellsFundedBySlots = new(() =>
-        Definitions.Value.Values.SelectMany(d => d.SlotFunded)
-            .GroupBy(u => DslValueSet.Key(u.Modifier), StringComparer.Ordinal)
-            .Select(g => g.First() with { ExtraUses = 0 })
-            .OrderBy(u => u.Modifier, StringComparer.Ordinal)
-            .ToList());
+    /// <summary>The definition of a canonical archetype name in a canonical edition ("2014" or "2024").</summary>
+    internal static ArchetypeDefinition Definition(string archetype, string edition) => Definitions.Value[(archetype, edition)];
+
+    /// <summary>
+    /// What the archetype does beyond its DSL build at a level (Stage 2, S2-D3): its slot plan, martial traits, ally
+    /// buffs and, for the druid only, Wild Shape, composed from the four providers. <see cref="ArchetypeTraits.None"/>
+    /// when all four give nothing, so a trait-free archetype compiles exactly as a build does. <see cref="SpellTables"/>
+    /// feeds <see cref="SlotPlans.For"/>, not this.
+    /// </summary>
+    /// <param name="archetype">The canonical name (one of <see cref="Names"/>).</param>
+    /// <param name="edition">"2014" or "2024".</param>
+    internal static ArchetypeTraits Traits(string archetype, int level, string edition)
+    {
+        var slots = SlotPlans.For(archetype, level, edition);
+        var martial = MartialTraits.For(archetype, level, edition);
+        var buffs = AllyBuffs.For(archetype, level, edition);
+        var wildShape = archetype == "druid" ? WildShapeForms.For(level, edition) : null;
+        if (slots is null && martial is null && buffs.Count == 0 && wildShape is null)
+        {
+            return ArchetypeTraits.None;
+        }
+
+        return new ArchetypeTraits { Slots = slots, Martial = martial, Buffs = buffs, WildShape = wildShape };
+    }
+
+    /// <summary>
+    /// The hit points and AC the archetype would have at <paramref name="level"/> with the ability scores
+    /// <paramref name="merged"/> (a feature's scores laid over the archetype's, Stage 3 C4): the same rules as
+    /// <see cref="Member"/>, from the merged Con and Dex (and Wis, Cha for Unarmored Defense and the like).
+    /// </summary>
+    internal static (int Hp, int Ac) Rederive(string archetype, string edition, int level, ResolvedAbilities merged)
+    {
+        var definition = Definition(archetype, edition);
+        var track = definition.Abilities.Override(level, merged);
+        return (ArchetypeHitPoints.At(definition.HitDie, level, track.Modifier(V.Abilities.Con, level)), definition.Armor.At(level, track).Ac);
+    }
 
     /// <summary>The member a definition makes at a level: the build at that level plus the derived HP, AC and saves.</summary>
     internal static ArchetypeMember Member(ArchetypeDefinition definition, int level)
@@ -226,6 +249,8 @@ public static class ArchetypeCatalog
             Modifiers = definition.Modifiers,
         };
 
+        var routine = definition.RoutineAt?.Invoke(level) ?? definition.Routine;
+        var notes = definition.NotesAt?.Invoke(level) ?? definition.Notes;
         var average = definition.HitDie / 2 + 1;
         return new ArchetypeMember
         {
@@ -242,17 +267,17 @@ public static class ArchetypeCatalog
             Position = definition.Position,
             Assumptions =
             [
-                $"{definition.Title} ({definition.Edition}) level {Number(level)}, no subclass: {definition.Routine}.",
+                $"{definition.Title} ({definition.Edition}) level {Number(level)}, no subclass: {routine}.",
                 $"Abilities {abilities.Describe(level)}: {abilities.Plan}.",
                 $"HP {Number(hp)}: d{Number(definition.HitDie)} maximum at level 1, {Number(average)} per later level, Con " +
                 $"{Signed(con)} per level.",
                 $"AC {Number(ac)} ({acSource}): starting armour at 1-4, the best trained armour up to 500 gp at 5-10, any mundane " +
                 "armour from 11; no magic armour.",
-                .. definition.Notes,
+                .. notes,
                 "No feats, species traits or magic items except a +1 weapon from level 11 for weapon users.",
             ],
-            Summary = $"{definition.Title} ({definition.Edition}) level {Number(level)}: {definition.Routine}. " +
-                      string.Join(" ", definition.Notes.Where(n => n.StartsWith(NotModelled, StringComparison.Ordinal))),
+            Summary = $"{definition.Title} ({definition.Edition}) level {Number(level)}: {routine}. " +
+                      string.Join(" ", notes.Where(n => n.StartsWith(NotModelled, StringComparison.Ordinal))),
         };
     }
 

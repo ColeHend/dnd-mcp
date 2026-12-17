@@ -73,8 +73,9 @@ internal static partial class SrdMonsterLookup
             return null;
         }
 
-        var core = SrdIndex.WithoutArticleOrKindWord(name);
-        if (core.Length > 0 && NamesAMonster(index, core, loose: false))
+        // Only the looser spellings that still mean a monster: "ogres spell" is a spell's name, so it gives no "ogres".
+        var cores = SrdIndex.LooseCores(name, SrdKinds.Monster);
+        if (cores.Any(core => NamesAMonster(index, core, loose: false)))
         {
             return null;
         }
@@ -82,7 +83,8 @@ internal static partial class SrdMonsterLookup
         var forms = Domain.Simulation.SimulationInput.NameForms(name).Skip(1).ToList();
         return forms.FirstOrDefault(form => NamesAMonster(index, form, loose: false)) ??
                forms.FirstOrDefault(form => NamesAMonster(index, form, loose: true)) ??
-               (core.Length > 0 ? Domain.Simulation.SimulationInput.NameForms(core).Skip(1).FirstOrDefault(form => NamesAMonster(index, form, loose: false)) : null);
+               cores.SelectMany(core => Domain.Simulation.SimulationInput.NameForms(core).Skip(1))
+                   .FirstOrDefault(form => NamesAMonster(index, form, loose: false));
     }
 
     // Whether name is a monster's in either edition, as ByName finds one; a loose match (a plural "s" dropped or added, a
@@ -136,9 +138,23 @@ internal static partial class SrdMonsterLookup
                 $"{where}: ref `{Echo(reference.ToString())}` is a {reference.Kind}, not a monster. {wording.NotAMonsterAdvice}");
         }
 
-        var doc = index.Get(reference) ?? throw RefNotFound(index, reference, wording);
         var byEdition = new Dictionary<string, SrdDocument>(StringComparer.Ordinal);
         var notes = new List<string>();
+        var doc = index.Get(reference);
+        if (doc is null)
+        {
+            // A creature the data splits into forms has no document of its own name: "2014/monster/werewolf" is the creature
+            // the name path reads as its shared form (Werewolf, Human Form), with the same note (Stage 3, B6).
+            var asName = reference.Slug.Replace('-', ' ');
+            if (asName.Length > SrdIndex.MaxNameLength || SharedForm(index, asName, reference.Edition) is not { } form)
+            {
+                throw RefNotFound(index, reference, wording);
+            }
+
+            doc = form.Doc;
+            notes.Add(form.Note!);
+        }
+
         foreach (var edition in editions)
         {
             if (edition == doc.Edition)

@@ -82,16 +82,18 @@ public sealed record TrackerSimulationResult(
 /// knows the name; the rest is a "not simulated" note, so the report's own unmatched-names line never repeats it.
 /// </para>
 /// <para>
-/// <b>Spell slots</b> (review C03/U01). A sheet's <c>slot:N</c> and <c>pact</c> counts are the uses left of the build's
-/// slot-funded modifiers (<see cref="SlotFundedUse"/>: an archetype's Fireball is every slot of 3rd level or higher, its
-/// Healing Word the 1st-level slots; a sim_profile modifier named as one of those spells likewise), Pact Magic slots of
-/// a funding level included: a wizard who spent every 3rd-level slot in the fight casts no Fireball in the resumed one.
-/// A slot no modifier spends, and a 2014 monster's pool its simulation does not cast from, is said in a
-/// "spell slots are not simulated" note by level and what is left — never dropped silently, never by its key.
+/// <b>Spell slots</b> (review C03/U01). A sheet simulated as an archetype caster hands its <c>slot:N</c> and <c>pact</c>
+/// counts to the archetype's slot pools as <c>slot:N</c> (Stage 2, WIRE X5; Mystic Arcanum pools start full, since sheets
+/// do not track them). For a sim_profile build, a sheet's slot counts are the uses left of the build's slot-funded
+/// modifiers (<see cref="SlotFundedUse"/>: a modifier named Fireball is every slot of 3rd level or higher, Healing Word
+/// the 1st-level slots), Pact Magic slots of a funding level included: a wizard who spent every 3rd-level slot in the
+/// fight casts no Fireball in the resumed one. A slot nothing spends, and a 2014 monster's pool its simulation does not
+/// cast from, is said in a "spell slots are not simulated" note by level and what is left — never dropped silently,
+/// never by its key.
 /// </para>
 /// <para>
 /// <b>Spells cast once a fight</b> (review CR03): Spirit Guardians, Spiritual Weapon, Call Lightning, Hex and the 2014
-/// Hunter's Mark (<see cref="SlotCastSpell"/>; a sim_profile modifier or attack of such a name likewise) have no uses to
+/// Hunter's Mark (<see cref="SlotCastSpell"/>), as a sim_profile modifier or attack of such a name, have no uses to
 /// count down, so a caster with every slot of their level spent cast them anyway. Each takes one slot of its level or
 /// higher, Pact Magic included; with none left it is <see cref="CombatantStart.Unavailable"/> and a note names it — unless
 /// the fight is already concentrating on it (or carries its named effect), when it keeps running and only cannot be cast
@@ -99,7 +101,7 @@ public sealed record TrackerSimulationResult(
 /// </para>
 /// <para>
 /// <b>Shared slots</b> (review CR04): the build's slot spells draw on the slots left in the build's order, its main spell
-/// first (an archetype's once-a-fight spells, then its slot-funded uses; a sim_profile's modifiers, then its attacks), each
+/// first (a sim_profile's modifiers, then its attacks), each
 /// funded use taking at most its fresh uses, lowest level first: one 3rd-level slot left funds a sim_profile's Fireball
 /// and leaves its Lightning Bolt none, where each used to count every slot. A split that leaves a use short is noted. No
 /// shared pool is added to the engine.
@@ -704,12 +706,38 @@ public static class TrackerSimulation
         // A sheet's slots (and Pact Magic) fund the build's slot spells (C03/U01, CR03/CR04): its slot-funded uses start at
         // the slots the fight has left, never the class table's, and a spell cast once a fight needs one of them.
         var slotSpells = block is null ? SlotSpells(spec, state.Ruleset) : [];
-        var candidates = uses.Keys.Concat(spent).Concat(effects).Concat(slotSpells.Select(f => f.Name)).Distinct(StringComparer.Ordinal).ToList();
+        var slots = c.Resources.Where(p => (p.Key == R.Pact || p.Key.StartsWith(R.SlotPrefix, StringComparison.Ordinal)) && p.Value.Max > 0).ToList();
+        // An archetype caster (a sheet with no sim_profile) has real slot pools (Stage 2, WIRE X5): the sheet's slots of each
+        // level, Pact Magic included, start the pool "slot:N" at what the fight has left. Mystic Arcanum pools start full,
+        // since sheets do not track them. A level the archetype has no pool of goes in the slots note below.
+        var slotPools = new Dictionary<string, (int Left, List<string> Keys)>(StringComparer.Ordinal);
+        if (block is null && spec.Archetype is not null)
+        {
+            foreach (var (key, resource) in slots)
+            {
+                if (SlotLevel(key, resource) is { } level)
+                {
+                    var pool = $"{R.SlotPrefix}{level.ToString(CultureInfo.InvariantCulture)}";
+                    var (left, keys) = slotPools.TryGetValue(pool, out var had) ? had : (0, new List<string>());
+                    keys.Add(key);
+                    slotPools[pool] = (left + (resource.Left ?? 0), keys);
+                }
+            }
+        }
+
+        // The sheet is what the caster has: a slot level it records nothing of (a multiclass sheet's slots are never
+        // derived, D18) leaves the archetype's pool of that level empty, so every pool is asked for. When it records no
+        // slots at all, the note says it is the sheet, not the fight.
+        var archetypeSlots = block is null && spec.Archetype is not null;
+        IEnumerable<string> emptyPools = archetypeSlots
+            ? Enumerable.Range(1, 9).Select(l => $"{R.SlotPrefix}{l.ToString(CultureInfo.InvariantCulture)}").Where(p => !slotPools.ContainsKey(p)).ToList()
+            : [];
+        var candidates = uses.Keys.Concat(spent).Concat(effects).Concat(slotSpells.Select(f => f.Name)).Concat(slotPools.Keys).Concat(emptyPools)
+            .Distinct(StringComparer.Ordinal).ToList();
         var matches = candidates.Count == 0
             ? new StartNameMatches([], [], [], [], [])
             : SimulationStartNames.Match(new SimulationCombatant(spec, block), candidates, state.Ruleset, inputs.Rulings);
         var matchedUses = uses.Where(u => matches.UsesLeft.Contains(u.Key)).ToDictionary(u => u.Key, u => u.Value, StringComparer.Ordinal);
-        var slots = c.Resources.Where(p => (p.Key == R.Pact || p.Key.StartsWith(R.SlotPrefix, StringComparison.Ordinal)) && p.Value.Max > 0).ToList();
         var shared = ShareSlots(c, slotSpells.Where(u => u.Cast ? matches.Unavailable.Contains(u.Name) : matches.UsesLeft.Contains(u.Name)).ToList(), slots, matches, effects);
         foreach (var (name, count) in shared.Uses)
         {
@@ -717,6 +745,22 @@ public static class TrackerSimulation
         }
 
         var fundedKeys = shared.Keys;
+        foreach (var (pool, (left, keys)) in slotPools.Where(p => matches.UsesLeft.Contains(p.Key)))
+        {
+            matchedUses[pool] = Math.Min(left, matches.FreshUses.TryGetValue(pool, out var size) ? size : left);
+            fundedKeys.UnionWith(keys);
+        }
+
+        var emptied = emptyPools.Where(p => matches.UsesLeft.Contains(p) && !uses.ContainsKey(p)).ToList();
+        foreach (var pool in emptied)
+        {
+            matchedUses[pool] = 0;
+        }
+
+        if (emptied.Count > 0 && slotPools.Count == 0)
+        {
+            notes.Add($"{c.Name}: the sheet records no spell slots, so the resumed fight casts no slot spells (give the sheet its slots with campaign_character update).");
+        }
         notes.AddRange(shared.Notes.Select(n => $"{c.Name}: {n}"));
 
         var matchedSpent = spent.Where(matches.Spent.Contains).ToList();
@@ -781,26 +825,18 @@ public static class TrackerSimulation
     }
 
     /// <summary>
-    /// The spells of an entry that draw on its spell slots, in the build's order, its main spell first: an archetype's (by
-    /// its class and edition), its once-a-fight spells and then its slot-funded uses; a sim_profile's by name — a modifier
-    /// with limited uses named as a spell the archetypes fund from slots (Fireball, Lightning Bolt, Shatter, Divine Smite,
-    /// Healing Word, Cure Wounds), or a modifier or attack named as one they cast once a fight (Spirit Guardians, Spiritual
-    /// Weapon, Call Lightning, Hex, the 2014 Hunter's Mark), in the build's modifier order and then its attacks', since the
-    /// build DSL cannot say that a modifier's uses are slots. Whether the entry has such a modifier or attack at its level
-    /// is <see cref="SimulationStartNames"/>'s to say (a level 4 wizard casts no Fireball).
+    /// The spells of a sim_profile build that draw on its spell slots, in the build's order, its main spell first, by name
+    /// (an archetype has none: its slots are pools, Stage 2 WIRE X5): a modifier with limited uses named as a spell the
+    /// 0.7.1 archetypes funded from slots (<see cref="ArchetypeCatalog.SlotFundedSpells"/>: Fireball, Lightning Bolt,
+    /// Shatter, Divine Smite, Healing Word, Cure Wounds), or a modifier or attack named as one they cast once a fight
+    /// (<see cref="ArchetypeCatalog.SlotCastSpells"/>: Spirit Guardians, Spiritual Weapon, Call Lightning, Hex, the 2014
+    /// Hunter's Mark), in the build's modifier order and then its attacks', since the build DSL cannot say that a
+    /// modifier's uses are slots. Whether the entry has such a modifier or attack at its level is
+    /// <see cref="SimulationStartNames"/>'s to say (a level 4 wizard casts no Fireball).
     /// </summary>
     private static IReadOnlyList<SlotSpell> SlotSpells(CombatantSpec spec, string ruleset)
     {
-        if (spec.Archetype is { } archetype)
-        {
-            return
-            [
-                .. ArchetypeCatalog.SlotCast(archetype, spec.Edition).Select(SlotSpell.CastOnce),
-                .. ArchetypeCatalog.SlotFunded(archetype, spec.Edition).Select(SlotSpell.Funded),
-            ];
-        }
-
-        if (spec.Build is not { } build)
+        if (spec.Archetype is not null || spec.Build is not { } build)
         {
             return [];
         }

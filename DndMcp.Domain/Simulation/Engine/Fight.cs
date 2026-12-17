@@ -51,6 +51,7 @@ internal sealed partial class Fight
         _entryRoll = new int[setup.Entries.Length];
         _entryTiebreak = new ulong[setup.Entries.Length];
         _odds = new Dictionary<long, (double Hit, double Crit)>();
+        _fields = setup.Fields is { } fields ? NewFieldRun(fields) : null; // Stage 2 hook (ANTI): the fight's field state and objects
     }
 
     public Creature[] Creatures => _c;
@@ -153,6 +154,8 @@ internal sealed partial class Fight
             creature.Reset(hp);
         }
 
+        ResetFields(); // Stage 2 hook (ANTI): objects at full HP, field state cleared
+
         foreach (var creature in _c)
         {
             if (creature.T.Start is { } start)
@@ -169,6 +172,8 @@ internal sealed partial class Fight
         {
             ApplyStartConditions();
         }
+
+        FieldsAfterStart(); // Stage 2 hook (ANTI): a carrier already down drops its field; a concentration carrier concentrates on it
 
         if (_setup.FixedOrder is { } order)
         {
@@ -340,7 +345,7 @@ internal sealed partial class Fight
         }
 
         StartOfTurn(c);
-        if (!c.Dead && CanAct(c))
+        if (!c.Dead && CanAct(c) && !FieldIncapacitates(c)) // Stage 2 hook (ANTI): Antimagic Susceptibility in a full field
         {
             if (c.T.Pc is not null)
             {
@@ -353,7 +358,7 @@ internal sealed partial class Fight
         }
         else if (_log is not null && !c.Dead && c.Up && !c.T.Inert)
         {
-            _log.Line(c.Surprised ? "  surprised: no action this turn" : "  incapacitated: no action");
+            _log.Line(c.Surprised ? "  surprised: no action this turn" : c.TurnsLost > 0 && !c.Incapacitated ? "  loses its turn: no action" : "  incapacitated: no action");
         }
 
         if (!c.Dead)
@@ -384,7 +389,7 @@ internal sealed partial class Fight
         SourceTurnEnds(c);
     }
 
-    private static bool CanAct(Creature c) => c.Up && !c.Incapacitated && !c.Surprised && !c.T.Inert;
+    private static bool CanAct(Creature c) => c.Up && !c.Incapacitated && !c.Surprised && !c.T.Inert && c.TurnsLost == 0;
 
     internal void StartOfTurn(Creature c)
     {
@@ -591,6 +596,12 @@ internal sealed partial class Fight
             if (_log is not null)
             {
                 _log.Line($"  {c.Label} repeats the save against {Cond.Name(active.Condition)}: {text} → {(success ? "ends it" : "still " + Cond.Name(active.Condition))}");
+            }
+
+            if (!success && IndomitableReroll(c, active.Template.SaveAbility, active.Template.SaveDc, active.Template.SaveMagical, false, null, false,
+                                              active.Condition, Cond.Name(active.Condition))) // Stage 2 hook (MARTIAL): Indomitable
+            {
+                success = true;
             }
 
             if (success)

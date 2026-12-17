@@ -108,7 +108,7 @@ public sealed partial class SimulationResumeTests
                 Start = new CombatantStart { Hp = 0, DeathFailures = 1 },
             },
             new SimulationCombatant(new CombatantSpec { Archetype = "cleric", Level = 5, Edition = "2024" },
-                Start: new CombatantStart { Hp = 30, TempHp = 4, Concentration = "Spirit Guardians", UsesLeft = new Dictionary<string, int> { ["Healing Word"] = 1 }, HasActed = true }),
+                Start: new CombatantStart { Hp = 30, TempHp = 4, Concentration = "Spirit Guardians", UsesLeft = new Dictionary<string, int> { ["slot:1"] = 1 }, HasActed = true }),
         ],
         [
             SimKit.Monster(TestStatBlocks.Ogre, name: "Ogre") with
@@ -165,7 +165,8 @@ public sealed partial class SimulationResumeTests
         var report = Simulator.Run(MidFight(200), 5);
         Assert.Equal(["Fighter", "Warlock", "Cleric", "Ogre", "Grappler", "Troll", "Wolf"], report.Combatants.Select(c => c.Name));
         Assert.Equal([17.0, 0.0, 30.0], report.Combatants.Take(3).Select(c => c.MaxHp));
-        Assert.Equal(1, report.Combatants[2].Resources.Single(r => r.Name == "Healing Word").Available);
+        // Stage 2 (WIRE X5): the cleric's slot plan pays for Healing Word from its slot pools, so the live state gives slot:1.
+        Assert.Equal(1, report.Combatants[2].Resources.Single(r => r.Name == "spell slots (slot:1)").Available);
         Assert.Contains("Start: Dead Mage (dead; a placeholder holding its place in the order)", report.ReplayLog);
     }
 

@@ -23,9 +23,10 @@ namespace DndMcp.Domain.Simulation;
 /// <b>Two stages, as a live start has.</b> <see cref="Check"/> runs with the other entry problems, before anything is
 /// compiled: the count of 1, the ranges, blank names. <see cref="Resolve"/> runs once the creature is compiled: each
 /// <c>uses_left</c> name must be one of its limited uses or spell slots (else refused listing the keys it has, the split
-/// <see cref="CombatantStart"/> documents), no more than it has, and an archetype's <c>"slot:N"</c> keys become the uses
-/// of the spells those slots pay for (<see cref="SlotFundedUse"/>, <see cref="SlotCastSpell"/>), shared as the tracker's
-/// loader shares a sheet's slots, so the keys stay the same when the archetypes gain real slot pools.
+/// <see cref="CombatantStart"/> documents), no more than it has. An archetype caster's <c>"slot:N"</c> (and
+/// <c>"arcanum:N"</c>) keys set its slot pools directly (Stage 2, WIRE X5: the pools of <see cref="SlotPlans"/>), and a key
+/// that names one of its spells ("Fireball") is refused with the slot key to give instead, since the spells share the
+/// pools and have no uses of their own.
 /// </para>
 /// </summary>
 internal static partial class EntryStart
@@ -110,13 +111,12 @@ internal static partial class EntryStart
 
     /// <summary>
     /// An entry's start resolved against its compiled creature: every <c>uses_left</c> name checked (one of its keys, no
-    /// more than it has; problems for <see cref="DslProblems"/>), slot keys spelled "slot:N", and an archetype's slot keys
-    /// turned into its spells' uses (and its once-a-fight spells with no slot left into
-    /// <see cref="CombatantStart.Unavailable"/>). A live state's start is returned as is.
+    /// more than it has; problems for <see cref="DslProblems"/>), slot keys spelled "slot:N" and read into an archetype
+    /// caster's slot pools, and a key naming one of its plan's spells refused. A live state's start is returned as is.
     /// </summary>
     /// <param name="given">The entry as the call gave it (its archetype and level).</param>
     /// <param name="expanded">The entry as checked: an archetype's build carries its edition.</param>
-    /// <param name="read">Receives each name as read, for the assumptions: "Action Surge 0", and an archetype's slot key with what it pays for ("slot:3 1 → Fireball 1 use").</param>
+    /// <param name="read">Receives each name as read, for the assumptions: "Action Surge 0", "slot:3 1".</param>
     /// <param name="readAs">Receives a <c>Read as:</c> line for each slot key spelled another way ("slot 3" → "slot:3"; letter case aside).</param>
     public static CombatantStart Resolve(CombatantStart start, CombatantSpec given, CombatantSpec expanded, CombatantTemplate template, string where,
                                          List<string> problems, List<string> read, List<string>? readAs = null)
@@ -129,7 +129,11 @@ internal static partial class EntryStart
         var archetype = given.Archetype is { } a && given.Level is { } level && PartyArchetypes.Canonical(a) is { } canonical
             ? (Name: canonical, Level: level, Edition: expanded.Build?.Edition ?? DslValues.Editions.Default)
             : ((string Name, int Level, string Edition)?)null;
-        var slots = archetype is { } arch ? Slots(arch.Name, arch.Level, arch.Edition) : null;
+        // An archetype caster with a slot plan (Stage 2) has its pools on the template; one without (a 2024 paladin at level 1)
+        // still has its class table's slots, which nothing it casts here spends.
+        var plan = archetype is not null ? template.Pc?.Slots?.Plan : null;
+        var slots = archetype is not { } arch ? null : plan is not null ? PoolSlots(template) : Slots(arch.Name, arch.Level, arch.Edition);
+        var spellNames = plan is not null ? SpellNames(plan, archetype!.Value.Edition) : null;
         var uses = new Dictionary<string, int>(StringComparer.Ordinal);
         var givenSlots = new SortedDictionary<int, int>();
         var unknown = new List<string>();
@@ -141,6 +145,15 @@ internal static partial class EntryStart
             {
                 // Read silently, "slot 3" showed only as "slot:3" in the start line (review ux.6).
                 readAs?.Add($"{SimulationInput.ReadAsPrefix}{where} uses_left \"{DslText.Echo(raw.Trim())}\" → \"{name}\".");
+            }
+
+            if (spellNames is not null && spellNames.TryGetValue(DslValueSet.Key(name), out var spellLevel))
+            {
+                // The example names a slot level the caster has: the spell's own, else the next one up, else its highest.
+                var example = Enumerable.Range(1, 9).Where(l => slots![l] > 0).OrderBy(l => l >= spellLevel ? l : 10 + (9 - l)).FirstOrDefault(3);
+                problems.Add($"{where}: uses_left \"{DslText.Echo(name)}\" names a spell; archetype casters share slot pools, so give the slots left per level, " +
+                             $"e.g. \"slot:{Number(example)}\": 1.");
+                continue;
             }
 
             if (slots is not null && SlotLevel(name) is { } own)
@@ -179,26 +192,9 @@ internal static partial class EntryStart
             read.Add($"{DslText.Echo(name)} {Number(count)}");
         }
 
-        // A slot key and a use it pays for, both given, say two things: the named use kept its count and the key paid for
-        // nothing, while the start line said no spell used the slot (review F-S4: {"Fireball": 2, "slot:3": 0} still cast
-        // Fireball). Either one says what is left; both is refused.
-        if (archetype is { } caster && givenSlots.Count > 0)
-        {
-            foreach (var spell in ArchetypeCatalog.SlotFunded(caster.Name, caster.Edition))
-            {
-                var funding = givenSlots.Keys.Where(spell.Funds).Select(l => $"\"slot:{Number(l)}\"").ToList();
-                if (uses.Keys.FirstOrDefault(k => DslValueSet.Key(k) == DslValueSet.Key(spell.Modifier)) is { } use && funding.Count > 0)
-                {
-                    var keys = string.Join(" and ", funding);
-                    problems.Add($"{where}: uses_left gives both \"{DslText.Echo(use)}\" and {keys}, but {keys} {(funding.Count == 1 ? "pays" : "pay")} for {spell.Modifier}; " +
-                                 $"give one of them: {keys} for the slots left, or \"{DslText.Echo(use)}\" for its uses left.");
-                }
-            }
-        }
-
         if (unknown.Count > 0)
         {
-            var keys = Keys(template, slots, archetype);
+            var keys = Keys(template, plan is null ? slots : null);
             var one = unknown.Count == 1;
             problems.Add($"{where}: uses_left {string.Join(", ", unknown.Select(n => $"\"{DslText.Echo(n)}\""))} {(one ? "is" : "are")} none of its limited uses or spell slots; " +
                          (keys.Count == 0
@@ -211,104 +207,63 @@ internal static partial class EntryStart
             return start;
         }
 
-        var unavailable = new List<string>();
-        if (archetype is { } spending && givenSlots.Count > 0)
+        // A caster's slot keys set its pools ("slot:3 1"); with no plan nothing spends them, and the start line says so.
+        foreach (var (slotLevel, count) in givenSlots)
         {
-            ShareSlots(spending, template, slots!, givenSlots, uses, unavailable, read);
+            if (plan is not null)
+            {
+                uses[$"slot:{Number(slotLevel)}"] = count;
+            }
+
+            read.Add($"slot:{Number(slotLevel)} {Number(count)}{(plan is null ? " (no spell it casts here uses it)" : string.Empty)}");
         }
 
-        return start with { UsesLeft = uses, Unavailable = unavailable };
+        return start with { UsesLeft = uses, Unavailable = [] };
     }
 
     /// <summary>
-    /// An archetype's slots left shared among the spells they pay for, in the archetype's order, exactly as the tracker's
-    /// loader shares a sheet's (<c>TrackerSimulation.ShareSlots</c>): a spell cast once a fight (Spirit Guardians, Hex)
-    /// takes one slot of its level or higher, the lowest left, else it is not cast; a slot-funded use (Fireball, Healing
-    /// Word) takes what is left of its slots, at most its fresh uses, lowest level first, plus its extra uses. A spell the
-    /// creature does not have at its level takes nothing, and a name the call gave itself keeps the call's count.
+    /// The names a plan-funded spell answers to, by key, with the slot level an example slot key starts from: the plan's
+    /// spells and marks, and every per-spell key the 0.7.1 archetypes took (their slot-funded and once-a-fight spells), so a
+    /// call written for 0.7.1 is told what to give now.
     /// </summary>
-    private static void ShareSlots((string Name, int Level, string Edition) archetype, CombatantTemplate template, int[] slots,
-                                   SortedDictionary<int, int> givenSlots, Dictionary<string, int> uses, List<string> unavailable, List<string> read)
+    private static Dictionary<string, int> SpellNames(SlotPlan plan, string edition)
     {
-        var left = (int[])slots.Clone();
-        foreach (var (level, count) in givenSlots)
+        var names = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var spell in plan.Spells)
         {
-            left[level] = count;
-        }
-
-        var paid = givenSlots.Keys.ToDictionary(l => l, _ => new List<string>());
-        foreach (var spell in ArchetypeCatalog.SlotCast(archetype.Name, archetype.Edition))
-        {
-            if (StartPreparation.UnavailableNumbers(template, spell.Name) is { Modifiers.Count: 0, Attacks.Count: 0 })
+            names.TryAdd(DslValueSet.Key(spell.Label), spell.BaseLevel);
+            if (spell.Modifier is { } modifier)
             {
-                continue;
-            }
-
-            var slot = Enumerable.Range(spell.SlotLevel, Math.Max(0, left.Length - spell.SlotLevel)).Where(l => left[l] > 0).Cast<int?>().FirstOrDefault();
-            if (slot is { } l)
-            {
-                left[l]--;
-                if (paid.TryGetValue(l, out var list))
-                {
-                    list.Add($"{spell.Name} castable");
-                }
-            }
-            else
-            {
-                unavailable.Add(spell.Name);
-                foreach (var g in givenSlots.Keys.Where(g => g >= spell.SlotLevel))
-                {
-                    paid[g].Add($"{spell.Name} not cast");
-                }
+                names.TryAdd(DslValueSet.Key(modifier), spell.BaseLevel);
             }
         }
 
-        foreach (var spell in ArchetypeCatalog.SlotFunded(archetype.Name, archetype.Edition))
+        foreach (var funded in ArchetypeCatalog.SlotFundedSpells)
         {
-            if (template.Pc?.Resources.FirstOrDefault(r => DslValueSet.Key(r.Label) == DslValueSet.Key(spell.Modifier)) is not { } resource ||
-                uses.Keys.Any(k => DslValueSet.Key(k) == DslValueSet.Key(spell.Modifier)))
-            {
-                continue;
-            }
+            names.TryAdd(DslValueSet.Key(funded.Modifier), funded.SlotLevel);
+        }
 
-            var funding = Enumerable.Range(1, left.Length - 1).Where(spell.Funds).ToList();
-            var cap = Math.Max(0, resource.Uses - spell.ExtraUses);
-            var take = Math.Min(funding.Sum(l => left[l]), cap);
-            var count = take + spell.ExtraUses;
-            uses[spell.Modifier] = count;
-            foreach (var l in funding)
-            {
-                var spend = Math.Min(take, left[l]);
-                left[l] -= spend;
-                take -= spend;
-            }
+        foreach (var cast in ArchetypeCatalog.SlotCastSpells(edition))
+        {
+            names.TryAdd(DslValueSet.Key(cast.Name), cast.SlotLevel);
+        }
 
-            foreach (var g in givenSlots.Keys.Where(spell.Funds))
+        return names;
+    }
+
+    /// <summary>A plan caster's slots by level (index 1-9) from its "slot:N" pools.</summary>
+    private static int[] PoolSlots(CombatantTemplate template)
+    {
+        var slots = new int[10];
+        for (var i = 0; i < template.PoolNames.Length; i++)
+        {
+            if (SlotLevel(template.PoolNames[i]) is { } level)
             {
-                paid[g].Add($"{spell.Modifier} {Number(count)} {(count == 1 ? "use" : "uses")}");
+                slots[level] = template.PoolSizes[i];
             }
         }
 
-        // Each use once, after every key that pays for it ("slot:1 0, slot:2 0 → Divine Smite 1 use"): repeated after each
-        // key, one use read as several (check S-C8). Keys that pay for the same uses share a line part.
-        var lines = new List<(int Level, string Text)>();
-        foreach (var (level, count) in givenSlots.Where(g => paid[g.Key].Count == 0))
-        {
-            lines.Add((level, $"slot:{Number(level)} {Number(count)} (no spell it casts here uses it)"));
-        }
-
-        var byKeys = paid.SelectMany(p => p.Value.Select(use => (Use: use, Level: p.Key)))
-            .GroupBy(x => x.Use, StringComparer.Ordinal)
-            .Select(g => (Use: g.Key, Levels: g.Select(x => x.Level).Order().ToList()))
-            .GroupBy(x => string.Join(",", x.Levels), StringComparer.Ordinal);
-        foreach (var group in byKeys)
-        {
-            var levels = group.First().Levels;
-            var keys = string.Join(", ", levels.Select(l => $"slot:{Number(l)} {Number(givenSlots[l])}"));
-            lines.Add((levels[0], $"{keys} → {string.Join(", ", group.Select(x => x.Use))}"));
-        }
-
-        read.AddRange(lines.OrderBy(l => l.Level).Select(l => l.Text));
+        return slots;
     }
 
     /// <summary>
@@ -412,23 +367,16 @@ internal static partial class EntryStart
     }
 
     /// <summary>
-    /// Every key uses_left takes on this creature, with its fresh count: its resources, limited actions, slot pools and an
-    /// archetype's slots. A use an archetype's slots pay for says which ("\"Fireball\" (2, paid from slot:3)"): a model
-    /// that copied every key and set one of them gave two counts for one thing (review F-S4).
+    /// Every key uses_left takes on this creature, with its fresh count: its resources, limited actions and slot pools (an
+    /// archetype caster's "slot:N" among them), and the class table's slots of an archetype with no slot plan.
     /// </summary>
-    private static List<string> Keys(CombatantTemplate template, int[]? slots, (string Name, int Level, string Edition)? archetype)
+    private static List<string> Keys(CombatantTemplate template, int[]? slots)
     {
-        var funded = archetype is { } a ? ArchetypeCatalog.SlotFunded(a.Name, a.Edition) : [];
-        string PaidFrom(string name) =>
-            slots is not null && funded.FirstOrDefault(f => DslValueSet.Key(f.Modifier) == DslValueSet.Key(name)) is { } spell &&
-            Enumerable.Range(1, slots.Length - 1).Where(l => slots[l] > 0 && spell.Funds(l)).Select(l => $"slot:{Number(l)}").ToList() is { Count: > 0 } levels
-                ? $", paid from {string.Join(" or ", levels)}"
-                : string.Empty;
         var names = (template.Pc?.Resources.Select(r => r.Label) ?? [])
             .Concat(template.LimitedNames)
             .Concat(template.PoolNames)
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(n => $"\"{DslText.Echo(n)}\" ({Number(FreshCount(template, n))}{PaidFrom(n)})")
+            .Select(n => $"\"{DslText.Echo(n)}\" ({Number(FreshCount(template, n))})")
             .ToList();
         for (var l = 1; slots is not null && l < slots.Length; l++)
         {

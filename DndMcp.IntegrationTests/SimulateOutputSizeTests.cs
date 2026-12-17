@@ -50,6 +50,8 @@ public sealed class SimulateOutputSizeTests : IClassFixture<McpServerHarness>
             """{"party": PARTY, "enemies": [{"monster": "Adult Red Dragon"}], "seed": 1}""",
             """{"party": PARTY, "enemies": [{"monster": "Lich"}, {"monster": "Zombie", "count": 6}], "seed": 1, "surprise": "party"}""",
             """{"party": PARTY, "enemies": [{"monster": "Goblin", "count": 8}, {"monster": "Goblin Boss", "edition": "2014"}], "seed": 1, "enemy_hp": "roll"}""",
+            // Stage 3, 3.1 (BLOCK-B): P03's custom block (no cr and no abilities given, so both notes print), planned at most 7,950.
+            """{"party": PARTY, "enemies": [{"monster": "Ash Revenant"}], "custom_monsters": [{"name": "Ash Revenant", "ac": 16, "hp": 150, "resistances": ["fire", "nonmagical"], "legendary_resistance": 2, "multiattack": [{"Claw": 3}], "actions": [{"name": "Claw", "to_hit": 8, "damage": "2d8+5", "damage_type": "slashing"}, {"name": "Cinder Breath", "save": {"ability": "dex", "dc": 16}, "damage": "12d6", "damage_type": "fire", "area": {"shape": "cone", "size": 30}, "recharge": "5-6"}]}], "seed": 1}""",
         ];
         return fights.SelectMany(f => new[] { new object[] { f, "fighters" }, [f, "mixed"] });
     }
@@ -60,6 +62,91 @@ public sealed class SimulateOutputSizeTests : IClassFixture<McpServerHarness>
     {
         var members = party == "mixed" ? MixedParty : SimulateToolTests.FighterParty("2024");
         var text = await SimulateToolTests.SimulateAsync(_server, template.Replace("PARTY", members, StringComparison.Ordinal));
+
+        _output.WriteLine($"{text.Length} characters");
+        Assert.True(text.Length < 8_000, $"{text.Length} characters:\n{text}");
+    }
+
+    /// <summary>
+    /// Lane BLOCK-B (review B17): eight custom blocks, each based on one of the SRD stat blocks with the most warnings, the
+    /// eight named by eight enemy entries, with a replay of a 100-round-cap fight. The formatter cuts every result to the
+    /// ceiling, so a bare length test proves nothing: the section on what the simulation leaves out still names the blocks
+    /// by their <c>custom/…</c> refs, and the result closes its last fence.
+    /// </summary>
+    [Fact]
+    public async Task CallTool_EightCustomBlocksBasedOnTheMostWarnedMonstersAndAReplay_StaysUnderTheCeilingAndKeepsItsEnd()
+    {
+        var bases = MostWarned(8);
+        var blocks = bases.Select((b, i) => $$"""{"name": "Custom Block {{i + 1}} {{new string('x', 40)}}", "based_on": "{{b.Ref}}"}""");
+        var enemies = bases.Select((_, i) => $$"""{"monster": "Custom Block {{i + 1}} {{new string('x', 40)}}"}""");
+
+        var text = await SimulateToolTests.SimulateAsync(
+            _server,
+            $$"""{"party": {{MixedParty}}, "enemies": [{{string.Join(", ", enemies)}}], "custom_monsters": [{{string.Join(", ", blocks)}}], "iterations": 100, "round_cap": 100, "seed": 99, "replay": 1}""");
+
+        _output.WriteLine($"{text.Length} characters");
+        Assert.True(text.Length <= SimulationMarkdown.MaxChars, $"{text.Length} characters:\n{text}");
+        var leftOut = text[text.IndexOf("### What the simulation leaves out", StringComparison.Ordinal)..];
+        Assert.Matches(@"\(`custom/[0-9a-f]{8}/custom-block-1-x+`, enemies\)", leftOut);
+        Assert.Contains("Summary of fight 1: ", text, StringComparison.Ordinal);
+        Assert.EndsWith("```\n", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Lane ARCH (contract 3.5's Lich budget, reviews B10 and R6): the tightest typical fixture (the 2024 Lich and six Zombies,
+    /// the mixed party, the party surprised) with one feature on the fighter archetype, which adds the From suffix and the
+    /// Features line. Planned about 7,944; the 8,000 pin holds.
+    /// </summary>
+    [Fact]
+    public async Task CallTool_LichFixtureWithAFeatureOnTheFighter_StaysUnder8000Characters()
+    {
+        var party = MixedParty.Replace(
+            "{\"archetype\": \"fighter\", \"level\": 5}",
+            "{\"archetype\": \"fighter\", \"level\": 5, \"features\": [{\"name\": \"GWM\", \"modifiers\": [{\"kind\": \"bonus_damage\", \"name\": \"GWM\", \"amount\": \"pb\", \"attack_action_only\": true}]}]}",
+            StringComparison.Ordinal);
+        var text = await SimulateToolTests.SimulateAsync(
+            _server, $$"""{"party": {{party}}, "enemies": [{"monster": "Lich"}, {"monster": "Zombie", "count": 6}], "seed": 1, "surprise": "party"}""");
+
+        _output.WriteLine($"{text.Length} characters");
+        Assert.Contains("archetype fighter (level 5, 2024) + GWM", text, StringComparison.Ordinal);
+        Assert.Contains("- Features: Fighter: GWM", text, StringComparison.Ordinal);
+        Assert.True(text.Length < 8_000, $"{text.Length} characters:\n{text}");
+    }
+
+    /// <summary>
+    /// Lane ARCH (review B17): 40 entries, each with its own feature (the longest names), and a replay. The formatter cuts every
+    /// result to the ceiling, so a bare length test proves nothing: the line that names the features ends in "and N more", the
+    /// replay's summary is there, and the result closes its last fence.
+    /// </summary>
+    [Fact]
+    public async Task CallTool_FortyEntriesEachWithAFeatureAndAReplay_StaysUnderTheCeilingAndKeepsItsEnd()
+    {
+        string Name(string side, int i) => $"{side} {i:00} " + new string('n', 80 - side.Length - 4);
+        string Feature(int i) => $$"""[{"name": "Feature {{i:00}} {{new string('f', 60)}}", "modifiers": [{"kind": "bonus_damage", "name": "Bonus {{i:00}}", "amount": 1}]}]""";
+        var party = Enumerable.Range(1, 20).Select(i =>
+            $$"""{"name": "{{Name("Hero", i)}}", "archetype": "fighter", "level": 5, "features": {{Feature(i)}}}""");
+        var enemies = Enumerable.Range(1, 20).Select(i =>
+            $$"""{"name": "{{Name("Foe", i)}}", "archetype": "rogue", "level": 5, "features": {{Feature(20 + i)}}}""");
+
+        var text = await SimulateToolTests.SimulateAsync(
+            _server,
+            $$"""{"party": [{{string.Join(", ", party)}}], "enemies": [{{string.Join(", ", enemies)}}], "iterations": 100, "round_cap": 100, "seed": 99, "replay": 1}""");
+
+        _output.WriteLine($"{text.Length} characters");
+        Assert.True(text.Length <= SimulationMarkdown.MaxChars, $"{text.Length} characters:\n{text}");
+        Assert.Matches(@"- Features: .*; and \d+ more\n", text);
+        Assert.Contains("Summary of fight 1: ", text, StringComparison.Ordinal);
+        Assert.EndsWith("```\n", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Lane ANTI (contract §4.3b A1, "Size"): the anti-magic encounter call (A3.5) at 2,000 fights, five distinct archetypes
+    /// with the antimagic line (each object's figure in it), stays a typical result. The pin is never raised (D13).
+    /// </summary>
+    [Fact]
+    public async Task CallTool_AntimagicEncounter_StaysUnder8000Characters()
+    {
+        var text = await SimulateToolTests.SimulateAsync(_server, SimulateAntimagicToolTests.EncounterCall);
 
         _output.WriteLine($"{text.Length} characters");
         Assert.True(text.Length < 8_000, $"{text.Length} characters:\n{text}");

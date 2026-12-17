@@ -848,16 +848,20 @@ public sealed class SimulationStartTests
     }
 
     [Theory]
-    [InlineData("wizard", 5, "2024", "slot:3", 1, "Fireball", 1)] // 2 third-level slots; one left
-    [InlineData("wizard", 7, "2024", "Slot 3", 0, "Fireball", 1)] // 3rd and up fund it: the 4th-level slot is still there
-    [InlineData("bard", 5, "2014", "slot_2", 0, "Shatter", 2)] // 2nd and up: the two 3rd-level slots are left
-    [InlineData("paladin", 5, "2024", "slot:1", 0, "Divine Smite", 3)] // 2 second-level slots + the 2024 free smite
-    [InlineData("paladin", 5, "2014", "slot:2", 0, "Divine Smite", 4)]
-    [InlineData("cleric", 5, "2024", "slot:1", 2, "Healing Word", 2)] // exactly the 1st-level slots
-    public void Begin_ArchetypeSlotKeys_BecomeTheUsesOfTheSpellsTheyPayFor(string archetype, int level, string edition, string key, int left, string spell, int uses)
+    // Stage 2 (WIRE X5): an archetype's slot keys set its slot pools, which every slot spell it casts shares; the other
+    // levels stay full. archetype, level, edition, key, left, the key's slot level, another level, that level's slots
+    [InlineData("wizard", 5, "2024", "slot:3", 1, 3, 1, 4)]
+    [InlineData("wizard", 7, "2024", "Slot 3", 0, 3, 4, 1)]
+    [InlineData("bard", 5, "2014", "slot_2", 0, 2, 3, 2)]
+    [InlineData("paladin", 5, "2024", "slot:1", 0, 1, 2, 2)]
+    [InlineData("paladin", 5, "2014", "slot:2", 1, 2, 1, 4)]
+    [InlineData("cleric", 5, "2024", "slot:1", 2, 1, 3, 2)]
+    [InlineData("warlock", 5, "2024", "slot:3", 1, 3, 1, 0)] // Pact Magic: two 3rd-level slots, no 1st
+    public void Begin_ArchetypeSlotKeys_SetItsSlotPools(string archetype, int level, string edition, string key, int left, int keyLevel, int otherLevel, int otherSlots)
     {
-        var member = Begin([Archetype(archetype, level, edition, usesLeft: new() { [key] = left })], [Ogre]).Creatures[0];
-        Assert.Equal(uses, member.Pc!.UsesLeft[member.Pc.Build.Resources.Select(r => r.Label).ToList().IndexOf(spell)]);
+        var fight = Begin([Archetype(archetype, level, edition, usesLeft: new() { [key] = left })], [Ogre]);
+        var member = fight.Creatures[0];
+        Assert.Equal((left, otherSlots), (fight.SlotsLeft(member, keyLevel), fight.SlotsLeft(member, otherLevel)));
     }
 
     [Theory]
@@ -865,29 +869,32 @@ public sealed class SimulationStartTests
     [InlineData("druid", 5, "2024", "slot:3", "Call Lightning")]
     [InlineData("warlock", 5, "2024", "slot:3", "Hex")] // Pact Magic: two 3rd-level slots at warlock 5
     [InlineData("ranger", 5, "2014", "slot:1", "Hunter's Mark")]
-    public void Begin_ArchetypeWithNoSlotForItsOnceAFightSpell_DoesNotCastIt(string archetype, int level, string edition, string key, string spell)
+    public void Begin_ArchetypeWithNoSlotForItsConcentrationSpell_DoesNotCastIt(string archetype, int level, string edition, string key, string spell)
     {
+        // Each spell needs a slot of its level or higher (the 2014 ranger's Hunter's Mark can go out at 2nd, so both are
+        // spent); with none, the turn goes to something else and nothing is concentrated on.
         var slots = edition == "2014" && archetype == "ranger"
             ? new Dictionary<string, int> { [key] = 0, ["slot:2"] = 0 }
             : new Dictionary<string, int> { [key] = 0 };
-        var member = Begin([Archetype(archetype, level, edition, usesLeft: slots)], [Ogre]).Creatures[0];
-        var pc = member.Pc!;
-        var numbers = StartPreparation.UnavailableNumbers(member.T, spell);
-        Assert.True(numbers.Modifiers.Count + numbers.Attacks.Count > 0, $"{spell} is no modifier or attack of the {archetype}");
-        Assert.All(numbers.Modifiers, n => Assert.True(pc.Blocked[n] && !pc.Active[n]));
-        Assert.Equal(0, member.ConcentrationToken);
+        var fight = Begin([Archetype(archetype, level, edition, usesLeft: slots)], [Ogre]);
+        var member = fight.Creatures[0];
+        fight.TakeTurn(member);
+
+        Assert.True(member.ConcentrationToken == 0, $"the {archetype} concentrates on something; {spell} has no slot");
+        Assert.Equal(0, fight.SlotsLeft(member, int.Parse(key[^1..])));
     }
 
     [Fact]
-    public void Run_EntryStart_IsSaidInTheReportsStartLineWithWhatTheSlotsPaidFor()
+    public void Run_EntryStart_IsSaidInTheReportsStartLineWithTheSlotsLeft()
     {
         // Stage 1, 1.4: who starts how is the answer's premise, so it is the header's start line (SimulationReport.Start),
-        // not an assumption near the end; the assumptions no longer repeat it.
+        // not an assumption near the end; the assumptions no longer repeat it. Since Stage 2 (WIRE X5) the slot key is the
+        // wizard's 3rd-level pool itself, which every slot spell shares, so the line no longer says what it paid for.
         var report = Simulator.Run(SimKit.Spec(
             [Archetype("fighter", 5, currentHp: 20, hp: 44), Archetype("wizard", 5, currentHp: 5, tempHp: 3, usesLeft: new() { ["slot:3"] = 0 })],
             [Ogre], iterations: 200), 2);
         Assert.Equal(
-            "Starting state from the entries: Fighter at 20 of 44 HP; Wizard at 5 of 37 HP, with 3 temporary HP, with uses left slot:3 0 → Fireball 0 uses. " +
+            "Starting state from the entries: Fighter at 20 of 44 HP; Wizard at 5 of 37 HP, with 3 temporary HP, with uses left slot:3 0. " +
             "Everyone else starts at full HP with every resource; HP at start and HP lost count from that start, and healing can restore up to each maximum.",
             report.Start);
         Assert.DoesNotContain(report.Assumptions, a => a.Contains("Starting state", StringComparison.Ordinal) || a.Contains("live state", StringComparison.Ordinal));
@@ -940,25 +947,35 @@ public sealed class SimulationStartTests
     public void Prepare_EntryUsesLeftNamingNothing_IsRefusedListingItsKeys()
     {
         // A live state's unmatched names start fresh with an assumption line (above); a model's own are refused, so it can fix them.
-        // Review F-S4: a use the archetype's slots pay for says which, so a model does not give both.
+        // Since Stage 2 (WIRE X5) an archetype caster's keys are its slot pools only (and a warlock's arcanum pools).
         var message = Refusal(SimKit.Spec([Archetype("wizard", 5, usesLeft: new() { ["3rd-level slots"] = 0, ["Arcane Recovery"] = 1 })], [Ogre]));
         Assert.Contains("party item 1 (wizard): uses_left \"3rd-level slots\", \"Arcane Recovery\" are none of its limited uses or spell slots; " +
-                        "its keys are \"Fireball\" (2, paid from slot:3), \"slot:1\" (4), \"slot:2\" (3), \"slot:3\" (2).", message);
+                        "its keys are \"slot:1\" (4), \"slot:2\" (3), \"slot:3\" (2).", message);
+        Assert.Contains("party item 1 (warlock): uses_left \"slot:1\" is none of its limited uses or spell slots; its keys are \"slot:5\" (3), \"arcanum:6\" (1).",
+            Refusal(SimKit.Spec([Archetype("warlock", 11, usesLeft: new() { ["slot:1"] = 0 })], [Ogre])));
         Assert.Contains("party item 1 (Fighter): uses_left \"slot:3\" is none of its limited uses or spell slots; it has none the simulation counts, so leave uses_left out.",
             Refusal(SimKit.Spec([WithEntryStart(Fighter, usesLeft: new() { ["slot:3"] = 1 })], [Ogre])));
     }
 
     [Theory]
-    // Review F-S4: a slot key and the use it pays for, both given, contradicted each other ({"Fireball": 2, "slot:3": 0}
-    // still cast Fireball, and the start line said the slot paid for nothing); either order is refused, naming both.
-    [InlineData("Fireball", "slot:3")]
-    [InlineData("slot:3", "Fireball")]
-    public void Prepare_EntryUsesLeftGivingASlotKeyAndAUseItPaysFor_IsRefused(string first, string second)
+    // Stage 2 (WIRE X5): archetype casters share slot pools, so a spell's name is no key of its own; it is refused with the
+    // slot key to give instead, alone or beside that key (Review F-S4's contradiction cannot arise). The example slot is
+    // the spell's level when the caster has it, else its highest.
+    [InlineData("wizard", 5, "Fireball", "slot:3", "slot:3")]
+    [InlineData("wizard", 5, "Fireball", null, "slot:3")]
+    [InlineData("wizard", 1, "Fireball", null, "slot:1")]
+    [InlineData("paladin", 5, "Divine Smite", null, "slot:1")]
+    [InlineData("cleric", 5, "Healing Word", null, "slot:1")]
+    public void Prepare_EntryUsesLeftNamingASpell_IsRefusedAskingForTheSlotsLeft(string archetype, int level, string spell, string? other, string example)
     {
-        var usesLeft = new Dictionary<string, int> { [first] = first == "Fireball" ? 2 : 0, [second] = second == "Fireball" ? 2 : 0 };
-        Assert.Contains("party item 1 (wizard): uses_left gives both \"Fireball\" and \"slot:3\", but \"slot:3\" pays for Fireball; give one of them: " +
-                        "\"slot:3\" for the slots left, or \"Fireball\" for its uses left.",
-            Refusal(SimKit.Spec([Archetype("wizard", 5, usesLeft: usesLeft)], [Ogre])));
+        var usesLeft = new Dictionary<string, int> { [spell] = 1 };
+        if (other is not null)
+        {
+            usesLeft[other] = 0;
+        }
+
+        Assert.Contains($"party item 1 ({archetype}): uses_left \"{spell}\" names a spell; archetype casters share slot pools, so give the slots left per level, e.g. \"{example}\": 1.",
+            Refusal(SimKit.Spec([Archetype(archetype, level, usesLeft: usesLeft)], [Ogre])));
     }
 
     [Fact]
@@ -972,9 +989,9 @@ public sealed class SimulationStartTests
 
     [Theory]
     [InlineData("slot:3", 3, "party item 1 (wizard): uses_left \"slot:3\" is 3, but a level 5 wizard has 2 level 3 slots; give 0 to 2.")]
-    [InlineData("Fireball", 5, "party item 1 (wizard): uses_left \"Fireball\" is 5, but it has 2 uses in a fresh fight; give 0 to 2.")]
+    [InlineData("slot:1", 5, "party item 1 (wizard): uses_left \"slot:1\" is 5, but a level 5 wizard has 4 level 1 slots; give 0 to 4.")]
     [InlineData("", 1, "party item 1 (wizard): uses_left has a blank name; give each feature's name, or a slot key such as \"slot:3\".")]
-    [InlineData("Fireball", -1, "party item 1 (wizard): uses_left \"Fireball\" is -1; it is 0 (none left) or more.")]
+    [InlineData("slot:3", -1, "party item 1 (wizard): uses_left \"slot:3\" is -1; it is 0 (none left) or more.")]
     public void Prepare_EntryUsesLeftOutOfRange_IsRefused(string key, int uses, string expected)
     {
         Assert.Contains(expected, Refusal(SimKit.Spec([Archetype("wizard", 5, usesLeft: new() { [key] = uses })], [Ogre])));

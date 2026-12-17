@@ -121,24 +121,45 @@ internal sealed partial class Fight
     /// <summary>
     /// A saving throw: d20 + bonus (+ the harness's save dice and cover) ≥ DC, no natural 1 or 20 rule. Paralyzed, Stunned,
     /// Unconscious and Petrified fail Str and Dex saves; Magic Resistance gives Advantage against magical effects; Dodging
-    /// Advantage and Restrained Disadvantage on Dex saves; exhaustion per the fight's edition.
+    /// Advantage and Restrained Disadvantage on Dex saves; exhaustion per the fight's edition. The bonus is the creature's
+    /// own (<see cref="Creature.Saves"/>, which a Wild Shape form changes). <paramref name="extraBonus"/> is a bonus the
+    /// caller adds to this one roll (2024 Indomitable: the fighter level).
     /// </summary>
-    private bool SavingThrow(Creature c, string ability, int dc, bool magical, out string text)
+    internal bool SavingThrow(Creature c, string ability, int dc, bool magical, out string text, int extraBonus = 0, bool advantage = false)
     {
         var index = CombatantTemplate.AbilityIndex(ability);
         var strDex = index <= 1;
         if (strDex && (c.Has(Cond.Paralyzed) || c.Has(Cond.Stunned) || c.Unconscious || c.Has(Cond.Petrified)))
         {
+            MartialSaveDisadvantage(c); // Stage 2 hook (MARTIAL): an automatic failure uses up Staggering Blow's mark too
             text = _log is null ? string.Empty : $"{ability} save vs DC {dc}: fails automatically";
             return false;
         }
 
-        var advantage = (magical && c.T.MagicResistance) || (index == 1 && c.IsDodging);
+        if (magical && AutoSucceedsMagicalSave(c, magical)) // Stage 3 hook (FEAT-E): Greater Magic Resistance, no roll
+        {
+            text = _log is null ? string.Empty : $"{ability} save vs DC {dc}: succeeds automatically";
+            return true;
+        }
+
+        var rollAdvantage = advantage || (magical && c.T.MagicResistance) || (index == 1 && c.IsDodging);
         var disadvantage = (index == 1 && c.Has(Cond.Restrained)) || ExhaustionDisadvantage(c);
-        var face = RollD20(D20.Resolve(advantage, disadvantage), false, false, out var faces);
-        var bonus = c.T.Saves[index] + (index == 1 ? c.T.CoverBonus : 0) - ExhaustionPenalty(c);
+        if (MartialSaveDisadvantage(c)) // Stage 2 hook (MARTIAL): Staggering Blow's Disadvantage on the next save
+        {
+            disadvantage = true;
+        }
+
+        var face = RollD20(D20.Resolve(rollAdvantage, disadvantage), false, false, out var faces);
+        var bonus = c.Saves[index] + (index == 1 ? c.T.CoverBonus : 0) - ExhaustionPenalty(c) + extraBonus +
+                    AllySaveBonus(c); // Stage 2 hook (ALLY): Bless and Aura of Protection on saves
         var dice = RollSignedDice(c.T.SaveDice);
         var total = face + bonus + dice;
+        if (total < dc)
+        {
+            bonus += AllyRescueSave(c, total, dc); // Stage 2 hook (ALLY): Bardic Inspiration on a failed save, in the logged bonus too (F2)
+            total = face + bonus + dice;
+        }
+
         text = _log is null ? string.Empty : $"{ability} save d20 {faces}{Signed(bonus)}{(c.T.SaveDice.Length > 0 ? $" {Signed(dice)} (dice)" : "")} = {total} vs DC {dc}";
         return total >= dc;
     }
@@ -147,10 +168,11 @@ internal sealed partial class Fight
     /// The AC an attack roll meets: the creature's own, plus a Shield it cast (until its next turn starts,
     /// <see cref="Creature.ShieldAc"/>), plus cover unless the attack ignores it (the harness target's cover; a build's
     /// ignore_cover). Both sides' attacks, and the policies' odds, read it here, so a shielded creature is harder to hit
-    /// for every attacker and every estimate alike.
+    /// for every attacker and every estimate alike. The AC is the creature's own this fight (<see cref="Creature.Ac"/>,
+    /// which a Wild Shape form changes).
     /// </summary>
     private static int ArmorClass(Creature target, bool ignoresCover = false) =>
-        target.T.ArmorClass + target.ShieldAc + (ignoresCover ? 0 : target.T.CoverBonus);
+        target.Ac + target.ShieldAc + (ignoresCover ? 0 : target.T.CoverBonus);
 
     /// <summary>An escape from a grapple or restraint: d20 + the better of Str and Dex (Athletics or Acrobatics) against the DC.</summary>
     private bool EscapeCheck(Creature c, int dc, out string text)
@@ -198,7 +220,7 @@ internal sealed partial class Fight
             disadvantage = true;
         }
 
-        if (!melee && !_setup.Dummy && a.T.Front && EngagedInMelee(a))
+        if (!melee && !_setup.Dummy && a.Front && EngagedInMelee(a))
         {
             disadvantage = true;
         }
@@ -261,7 +283,7 @@ internal sealed partial class Fight
     {
         foreach (var other in _c)
         {
-            if (other.Side != a.Side && other.Up && other.T.Front)
+            if (other.Side != a.Side && other.Up && other.Front)
             {
                 return true;
             }

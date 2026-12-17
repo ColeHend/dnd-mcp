@@ -1,5 +1,8 @@
+using DndMcp.Cli;
 using DndMcp.Domain.Core;
 using DndMcp.Hosting;
+using DndMcp.Repository.Campaign;
+using DndMcp.Tools;
 using DndMcp.Repository;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -161,5 +164,185 @@ public sealed class CampaignServiceTests : IDisposable
 
         Assert.Equal(expected, service.DefaultEdition(out var slug));
         Assert.Equal(expected is null ? null : campaign.Slug, slug);
+    }
+
+    // ---- Stage 2 HOST (a): an ignored DND_MCP_DATA_DIR or DND_MCP_DB refuses campaign writes (the 2026-12-13 incident). ----
+    //
+    // Why: a relative DND_MCP_DATA_DIR is ignored by design, so the server fell back to the default data directory, which
+    // may hold the user's real campaigns, and a probe created two campaigns there. Every test below uses a fake home in a
+    // temp directory and an environment that is only what the test lists, so none can reach the real data directory.
+
+    private string FakeHome => Path.Combine(_data, "home");
+
+    private string FakeDataDirectory => Path.Combine(FakeHome, ".local", "share", "dnd-mcp");
+
+    private string FakeDatabase => Path.Combine(FakeDataDirectory, "campaigns.db");
+
+    private DndMcpServerOptions OptionsWithEnvironment(Dictionary<string, string> env, string? dataDirectory = null)
+    {
+        Directory.CreateDirectory(FakeHome);
+        return new DndMcpServerOptions
+        {
+            DataDirectory = dataDirectory,
+            CacheDirectory = Path.Combine(_data, "cache"),
+            Paths = () => new DndMcpPaths(name => env.GetValueOrDefault(name), FakeHome),
+        };
+    }
+
+    private CampaignService RefusedService(string variable = "DND_MCP_DATA_DIR", string value = "rel") =>
+        new(OptionsWithEnvironment(new Dictionary<string, string> { [variable] = value }), NullLogger<CampaignService>.Instance,
+            NullLogger<Repository.Campaign.CampaignDatabase>.Instance);
+
+    private static CampaignTools ToolsOf(CampaignService service) => new(service, NullLogger<CampaignTools>.Instance);
+
+    private void MakeCurrentDatabaseInFakeHome()
+    {
+        Directory.CreateDirectory(FakeDataDirectory);
+        using var maker = new CampaignService(new DndMcpServerOptions { DataDirectory = FakeDataDirectory },
+            NullLogger<CampaignService>.Instance, NullLogger<Repository.Campaign.CampaignDatabase>.Instance);
+        maker.Store.Create("Kept", "dm", "2024");
+    }
+
+    [Fact]
+    public void CampaignWriteRefusal_ReusesTheWarningAndSaysWhatToDoNext()
+    {
+        var refusal = OptionsWithEnvironment(new Dictionary<string, string> { ["DND_MCP_DATA_DIR"] = "d11" }).CampaignWriteRefusal();
+
+        Assert.NotNull(refusal);
+        Assert.StartsWith("Campaign writes are refused", refusal, StringComparison.Ordinal);
+        Assert.Contains("DND_MCP_DATA_DIR is \"d11\", which is not an absolute path", refusal, StringComparison.Ordinal);
+        Assert.Contains(FakeDatabase, refusal, StringComparison.Ordinal);
+        Assert.Contains("restart the server. Nothing was changed.", refusal, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("DND_MCP_CACHE_DIR", "rel")]
+    [InlineData("DND_MCP_DATA_DIR", "")]
+    [InlineData("DND_MCP_DATA_DIR", "/an/absolute/path")]
+    public void CampaignWriteRefusal_NotForTheCacheNorAUsedOrUnsetOverride_IsNull(string variable, string value)
+    {
+        Assert.Null(OptionsWithEnvironment(new Dictionary<string, string> { [variable] = value }).CampaignWriteRefusal());
+    }
+
+    [Fact]
+    public void CampaignWriteRefusal_AnIgnoredDatabaseFile_IsRefusedToo()
+    {
+        var refusal = OptionsWithEnvironment(new Dictionary<string, string> { ["DND_MCP_DB"] = "rel.db" }).CampaignWriteRefusal();
+
+        Assert.Contains("DND_MCP_DB is \"rel.db\"", refusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Create_WithAnIgnoredDataDirectory_IsRefusedAndCreatesNoFile()
+    {
+        using var service = RefusedService();
+
+        var ex = Assert.Throws<CampaignStoreUnavailableException>(() => service.Store.Create("Test", "dm", "2024"));
+
+        Assert.StartsWith("Campaign writes are refused", ex.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(FakeDataDirectory));
+        Assert.False(File.Exists(FakeDatabase));
+    }
+
+    [Fact]
+    public async Task CampaignTool_CreateWithAnIgnoredDataDirectory_IsRefusedAndCreatesNoFile()
+    {
+        using var service = RefusedService();
+
+        var ex = await Assert.ThrowsAsync<CampaignStoreUnavailableException>(() =>
+            ToolsOf(service).Campaign("create", name: "Test", role: "dm", ruleset: "2024"));
+
+        Assert.Contains("Nothing was changed", ex.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(FakeDataDirectory));
+    }
+
+    [Fact]
+    public async Task CampaignTool_ListWithNoFile_SaysNoCampaignsAndGivesTheRefusalAsANote()
+    {
+        using var service = RefusedService();
+
+        var text = await ToolsOf(service).Campaign("list");
+
+        Assert.Contains("There are no campaigns yet.", text, StringComparison.Ordinal);
+        Assert.Contains("Note: Campaign writes are refused", text, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(FakeDataDirectory));
+    }
+
+    [Fact]
+    public async Task CampaignTool_ListWithAnExistingCurrentFile_ShowsItsCampaignsAndTheNote()
+    {
+        MakeCurrentDatabaseInFakeHome();
+        using var service = RefusedService();
+
+        var text = await ToolsOf(service).Campaign("list");
+
+        Assert.Contains("`kept`", text, StringComparison.Ordinal);
+        Assert.Contains("Note: Campaign writes are refused", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Reads_WithAnExistingCurrentFile_WorkWhileEveryWriteIsRefused()
+    {
+        MakeCurrentDatabaseInFakeHome();
+        var before = File.ReadAllBytes(FakeDatabase);
+        using var service = RefusedService();
+
+        Assert.Equal("kept", Assert.Single(service.Store.List()).Slug);
+        Assert.Equal("kept", service.Resolve(null).Slug);
+        Assert.Throws<CampaignStoreUnavailableException>(() => service.Store.Create("Another", "dm", "2024"));
+        Assert.Throws<CampaignStoreUnavailableException>(() => service.Use("kept"));
+        Assert.Throws<CampaignStoreUnavailableException>(() => service.Database.Write((_, _) => 1));
+        Assert.Equal(["campaigns"], Directory.GetFiles(FakeDataDirectory, "*.db").Select(Path.GetFileNameWithoutExtension));
+        Assert.Equal(before, File.ReadAllBytes(FakeDatabase));
+        Assert.False(Directory.Exists(Path.Combine(FakeDataDirectory, "backups")));
+    }
+
+    [Fact]
+    public async Task WriteAsync_WithAnIgnoredDataDirectory_IsRefusedBeforeItTakesTheLock()
+    {
+        using var service = RefusedService();
+
+        await Assert.ThrowsAsync<CampaignStoreUnavailableException>(() => service.Database.WriteAsync((_, _) => 1));
+
+        Assert.False(Directory.Exists(FakeDataDirectory));
+    }
+
+    [Fact]
+    public void Defaults_WithAnIgnoredDataDirectoryAndNoFile_AreNoCampaignAndCreateNothing()
+    {
+        using var service = RefusedService();
+
+        Assert.Equal(new CampaignDefaultsReading(null, null), service.ReadDefaults());
+        Assert.False(Directory.Exists(FakeDataDirectory));
+    }
+
+    [Fact]
+    public void Create_WithAnExplicitDataDirectory_IsNotRefusedWhateverTheEnvironmentSays()
+    {
+        // The harness and the tests set DataDirectory, which wins over the environment, so the ignored variable is moot.
+        var options = OptionsWithEnvironment(new Dictionary<string, string> { ["DND_MCP_DATA_DIR"] = "rel", ["DND_MCP_DB"] = "rel.db" }, _data);
+        using var service = new CampaignService(options, NullLogger<CampaignService>.Instance,
+            NullLogger<Repository.Campaign.CampaignDatabase>.Instance);
+
+        Assert.Null(options.CampaignWriteRefusal());
+        Assert.Equal("t", service.Store.Create("T", "dm", "2024").Campaign.Slug);
+        Assert.True(File.Exists(Path.Combine(_data, "campaigns.db")));
+    }
+
+    [Fact]
+    public void Restore_WithAnIgnoredDataDirectory_IsRefusedAndTouchesNothing()
+    {
+        var backup = Path.Combine(_data, "backup.db");
+        File.WriteAllText(backup, "not read: the refusal comes first");
+        var options = OptionsWithEnvironment(new Dictionary<string, string> { ["DND_MCP_DATA_DIR"] = "rel" });
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+
+        var exit = RestoreCommand.Run([backup], options, output, error);
+
+        Assert.Equal(DndMcpCli.ExitFailed, exit);
+        Assert.Contains("restore failed: Campaign writes are refused", error.ToString(), StringComparison.Ordinal);
+        Assert.Equal(string.Empty, output.ToString());
+        Assert.False(Directory.Exists(FakeDataDirectory));
     }
 }

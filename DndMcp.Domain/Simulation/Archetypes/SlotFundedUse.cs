@@ -1,10 +1,12 @@
 namespace DndMcp.Domain.Simulation.Archetypes;
 
 /// <summary>
-/// A build modifier whose limited uses ARE spell slots: the archetypes' "uses = every slot of 3rd level or higher"
+/// A build modifier whose limited uses ARE spell slots: the 0.7.1 archetypes' "uses = every slot of 3rd level or higher"
 /// (Fireball, Lightning Bolt; Shatter from the 2nd; Divine Smite every slot) and the healers' "uses the 1st-level slots"
-/// (Healing Word, Cure Wounds). The DSL has no shared slot pool, so each archetype splits its slots between such modifiers
-/// without counting a slot twice; this record says which slots fund which modifier.
+/// (Healing Word, Cure Wounds). The DSL has no shared slot pool, so each such build splits its slots between these
+/// modifiers without counting a slot twice; this record says which slots fund which modifier. Since Stage 2 (WIRE X2) the
+/// archetypes spend real slot pools (<see cref="SlotPlans"/>), so only sheets' sim_profile builds, which have none, are
+/// read against this list (<see cref="ArchetypeCatalog.SlotFundedSpells"/>, frozen at 0.7.1).
 /// </summary>
 /// <remarks>
 /// <b>Why it exists.</b> A fresh fight takes the uses from the class table at the archetype's level, but a fight resumed

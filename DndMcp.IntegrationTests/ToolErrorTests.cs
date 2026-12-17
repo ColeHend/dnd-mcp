@@ -471,43 +471,43 @@ public sealed partial class ToolErrorTests : IClassFixture<McpServerHarness>, IC
         "argument 'party' item 1 field 'build' field 'attacks' item 1 has unknown field 'type' (did you mean 'damage_type'?)")]
     // Several unknown names with no suggestion share one list (ux.10: the list printed once per name).
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5, "foo": 1, "bar": 2}], "enemies": [{"monster": "ogre"}]}""",
-        "argument 'party' item 1 has unknown fields 'foo', 'bar' (fields: name, monster, build, archetype, character, level, edition, hp, ac, " +
+        "argument 'party' item 1 has unknown fields 'foo', 'bar' (fields: name, monster, build, features, archetype, character, level, edition, hp, ac, " +
         "save_proficiencies, saves, initiative_bonus, position, count, death_saves, current_hp, temp_hp, uses_left)")]
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5}], "enemies": [{"monster": "ogre"}], "foo": 1, "bar": 2}""",
         "unknown arguments 'foo', 'bar' (arguments: party, enemies, encounter, from_state, campaign, iterations, seed, round_cap, edition, surprise, " +
-        "enemy_hp, precision, replay, policies, compare, rulings)")]
+        "enemy_hp, precision, replay, policies, compare, rulings, magic_weapons, antimagic, custom_monsters)")]
     // No field means a challenge rating (B·A3: 'cr' is two letters from 'ac', which would send the model the wrong way), and
     // nothing is near 'foo' (B·A20): the fields, or for balance_simulate, which has no parameter list, the arguments.
     // The entry's fields include the starting state's (current_hp, temp_hp, uses_left; Stage 1, 1.7 and 1.13), and the
     // argument list is every top-level parameter (Stage 1 added none).
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "cr": 2}], "iterations": 500, "seed": 1}""",
-        "argument 'enemies' item 1 has unknown field 'cr' (fields: name, monster, build, archetype, character, level, edition, hp, ac, " +
+        "argument 'enemies' item 1 has unknown field 'cr' (fields: name, monster, build, features, archetype, character, level, edition, hp, ac, " +
         "save_proficiencies, saves, initiative_bonus, position, count, death_saves, current_hp, temp_hp, uses_left)")] // B·A3
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5, "count": 2}], "enemies": [{"monster": "ogre", "count": 1}], "iterations": 500, "seed": 1, "foo": 1}""",
         "unknown argument 'foo' (arguments: party, enemies, encounter, from_state, campaign, iterations, seed, round_cap, edition, surprise, " +
-        "enemy_hp, precision, replay, policies, compare, rulings)")] // B·A20
+        "enemy_hp, precision, replay, policies, compare, rulings, magic_weapons, antimagic, custom_monsters)")] // B·A20
     // Two letters get only the table (B·A3's rule, 1.5): 'xp' is one edit from 'hp' and 'dc' (a sheet's spell_save_dc,
     // which an entry lacks) one from 'ac', and either hint would send the model's number to a different stat.
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5}], "enemies": [{"monster": "ogre", "xp": 450}]}""",
-        "argument 'enemies' item 1 has unknown field 'xp' (fields: name, monster, build, archetype, character, level, edition, hp, ac, " +
+        "argument 'enemies' item 1 has unknown field 'xp' (fields: name, monster, build, features, archetype, character, level, edition, hp, ac, " +
         "save_proficiencies, saves, initiative_bonus, position, count, death_saves, current_hp, temp_hp, uses_left)")]
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5, "dc": 15}], "enemies": [{"monster": "ogre"}]}""",
-        "argument 'party' item 1 has unknown field 'dc' (fields: name, monster, build, archetype, character, level, edition, hp, ac, " +
+        "argument 'party' item 1 has unknown field 'dc' (fields: name, monster, build, features, archetype, character, level, edition, hp, ac, " +
         "save_proficiencies, saves, initiative_bonus, position, count, death_saves, current_hp, temp_hp, uses_left)")]
     // Stage 1 review F-H2: a field that adds a word of its own after the sent name is a different thing, so the prefix rule
     // skips it (death_saves is a count of saves; "death": true means dead), and the field list is shown.
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5, "death": true}], "enemies": [{"monster": "ogre"}]}""",
-        "argument 'party' item 1 has unknown field 'death' (fields: name, monster, build, archetype, character, level, edition, hp, ac, " +
+        "argument 'party' item 1 has unknown field 'death' (fields: name, monster, build, features, archetype, character, level, edition, hp, ac, " +
         "save_proficiencies, saves, initiative_bonus, position, count, death_saves, current_hp, temp_hp, uses_left)")]
     // Stage 1 review F-H6: one level is an entry's field, never the party ("levels" is), so a level left outside the party
     // entry gets the argument list, not "did you mean 'party'" (with party sent, "remove 'level'" would drop it).
     [InlineData("""{"party": [{"archetype": "fighter"}], "enemies": [{"monster": "ogre"}], "level": 5}""",
         "unknown argument 'level' (arguments: party, enemies, encounter, from_state, campaign, iterations, seed, round_cap, edition, surprise, " +
-        "enemy_hp, precision, replay, policies, compare, rulings)")]
+        "enemy_hp, precision, replay, policies, compare, rulings, magic_weapons, antimagic, custom_monsters)")]
     // party_size is a number compounded from party, not the party: no prefix match (the Stage 1 check's V22).
     [InlineData("""{"party": [{"archetype": "fighter", "level": 5}], "enemies": [{"monster": "ogre", "count": 1}], "party_size": 4}""",
         "unknown argument 'party_size' (arguments: party, enemies, encounter, from_state, campaign, iterations, seed, round_cap, edition, surprise, " +
-        "enemy_hp, precision, replay, policies, compare, rulings)")]
+        "enemy_hp, precision, replay, policies, compare, rulings, magic_weapons, antimagic, custom_monsters)")]
     public async Task CallTool_BalanceSimulateUnknownArgumentOrField_NamesTheOneToUse(string argumentsJson, string problem)
     {
         var text = _server.ErrorText(await _server.CallToolJsonAsync("balance_simulate", argumentsJson));

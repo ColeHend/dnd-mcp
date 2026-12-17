@@ -46,6 +46,15 @@ internal sealed partial class MonsterReading
         ["Whirlwind of Sand"] = "moving as a whirlwind and changing back in one step; there is no grid",
     };
 
+    /// <summary>Reactions with no effect in a gridless fight, by name: why (F8).</summary>
+    private static readonly Dictionary<string, string> NoCombatReactions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Shriek"] = "an alarm sound",
+        ["Rock Catching"] = "nothing hurls rocks at it",
+        ["Ink Cloud"] = "obscuring water; there is no light or vision model",
+        ["Pursuit"] = "teleporting; there is no grid",
+    };
+
     private void ReadActionList(IReadOnlyList<RecordAction> list, string slot, List<StatBlockAction> into)
     {
         foreach (var action in list)
@@ -218,6 +227,14 @@ internal sealed partial class MonsterReading
             };
         }
 
+        if (NoCombatReactions.TryGetValue(ProseText.StripParentheticals(name), out var why))
+        {
+            // 2014 shrieker "Shriek", 2014 stone giant "Rock Catching", 2024 shrieker fungus "Shriek", giant octopus "Ink
+            // Cloud", nalfeshnee "Pursuit": a reaction with nothing to do in a gridless fight, so a note, not a warning.
+            _log.Note($"{Capitalize(where)}: no effect in a simulated fight ({why}).");
+            return new StatBlockAction { Name = name, Kind = StatBlockValues.ActionKinds.NotModelled, Slot = StatBlockValues.ActionSlots.Reaction, Text = text };
+        }
+
         _log.NotModelled(where, $"Reactions other than Parry are not simulated: {FirstSentence(text)}");
         return new StatBlockAction { Name = name, Kind = StatBlockValues.ActionKinds.NotModelled, Slot = StatBlockValues.ActionSlots.Reaction, Text = text };
     }
@@ -312,8 +329,10 @@ internal sealed partial class MonsterReading
     /// </summary>
     private (IReadOnlyList<DamageRoll> Damage, IReadOnlyList<ActionEffect> Riders, IReadOnlyList<(int Start, int End)> Reported) ReadHit(RecordAction a, string hit, string where, List<string> notes)
     {
-        var conditional = ConditionalSpans(hit, where);
+        var chargeSentences = new List<string>();
+        var conditional = ConditionalSpans(hit, where, charges: chargeSentences);
         var reported = new List<(int Start, int End)>(conditional);
+        var chargeRiders = new List<ActionEffect>();
         var mentions = ProseText.DamageMentions(hit).Where(m => !InSpans(conditional, m.Index)).ToList();
         var save = ProseText.ReadSave(hit);
         var saveAt = save?.Index ?? hit.Length;
@@ -361,6 +380,13 @@ internal sealed partial class MonsterReading
                         damage[0] = roll;
                     }
                 }
+                else if (damage.Count > 0 && ChargeAlternative().IsMatch(after))
+                {
+                    // 2024 goat and giant seahorse: "1 Bludgeoning damage, or 2 (1d4) Bludgeoning damage if the goat moved
+                    // 20+ feet straight toward the target". The charge rider is the difference, so a charging hit deals the
+                    // alternative in all.
+                    chargeRiders.Add(new ActionEffect { Kind = StatBlockValues.EffectKinds.Damage, Damage = [new DamageRoll(ExtraOver(damage[0].Dice, m.Dice), m.Type)], Charge = true });
+                }
                 else
                 {
                     _log.Approximated(where, $"The text offers {m.Dice} {m.Type} damage instead{Clause(after)}; the first damage is used.");
@@ -395,6 +421,11 @@ internal sealed partial class MonsterReading
         }
 
         var riders = new List<ActionEffect>();
+        foreach (var sentence in chargeSentences)
+        {
+            chargeRiders.AddRange(ChargeRidersOf(sentence));
+        }
+
         var hitPart = hit[..Math.Min(saveAt, hit.Length)];
         var hitConditions = Conditions(hitPart, null, conditional, 0, where);
         if (hitConditions.Count > 0)
@@ -425,6 +456,29 @@ internal sealed partial class MonsterReading
             _log.NotModelled(where, $"Not simulated: \"{Excerpt(hit[ProseText.SentenceStart(hit, kill.Index)..ProseText.SentenceEnd(hit, kill.Index)])}\"");
         }
 
+        // F7: "its hit point maximum is reduced by an amount equal to the damage taken" (2014 wight, specter, clay
+        // golem, vampire; 2024 clay golem, specter). With a save in the text before it, the save is the drain's.
+        var drain = DrainClause().Match(hit);
+        var drainSave = drain.Success && save is not null && save.Index < drain.Index;
+        if (drain.Success)
+        {
+            var type = drain.Groups["type"].Success ? ProseText.DamageType(drain.Groups["type"].Value) : null;
+            riders.Add(new ActionEffect
+            {
+                Kind = StatBlockValues.EffectKinds.MaxHpReduction,
+                Save = drainSave ? new SaveSpec(save!.Ability, save.Dc, StatBlockValues.OnSuccess.None) : null,
+                DrainType = type,
+                HealsSource = HealsFromDrain().IsMatch(hit[drain.Index..ProseText.SentenceEnd(hit, drain.Index)]) ? true : null,
+            });
+
+            // Every sentence about the maximum (the reduction itself and "The target dies if this effect reduces its hit
+            // point maximum to 0") is simulated now, so the untracked scan skips it.
+            foreach (var mention in HitPointMaximum().Matches(hit).Where(m => !InSpans(reported, m.Index)))
+            {
+                reported.Add((ProseText.SentenceStart(hit, mention.Index), ProseText.SentenceEnd(hit, mention.Index)));
+            }
+        }
+
         if (save is not null)
         {
             var (_, region) = SaveRegions(hit[save.Index..], new SaveClause(0, save.Length, save.Ability, save.Dc));
@@ -438,7 +492,11 @@ internal sealed partial class MonsterReading
             var saveConditions = Conditions(region, spec, conditional, save.Index, where);
             if (saveDamage.Count == 0 && saveConditions.Count == 0 && killAt is null)
             {
-                if (saveOngoing.Count > 0)
+                if (drainSave)
+                {
+                    // The save is the drain rider's own, added above.
+                }
+                else if (saveOngoing.Count > 0)
                 {
                     WarnOngoingDropped(saveOngoing, "save's ", where);
                 }
@@ -489,6 +547,12 @@ internal sealed partial class MonsterReading
         foreach (var m in mentions.Where(m => m.Type is null))
         {
             notes.Add($"Its {m.Dice} damage has the type chosen elsewhere in the stat block; it is untyped.");
+        }
+
+        if (chargeRiders.Count > 0)
+        {
+            riders.AddRange(chargeRiders);
+            _log.Approximated(where, ChargeWarning);
         }
 
         return (damage, riders, reported);
@@ -579,12 +643,27 @@ internal sealed partial class MonsterReading
             _log.Approximated(where, "Only the first stage is simulated; a second failed save worsens it in the text.");
         }
 
-        if (EndsEarly().IsMatch(clause))
+        var mentions = ProseText.ConditionMentions(clause).Where(c => !InSpans(conditional, c.Index + offset)).ToList();
+        string? endsOnDamage = null;
+        if (EndsEarly().Match(clause) is { Success: true } early)
         {
-            _log.Approximated(where, $"Its condition ends early in the text ({EndsEarly().Match(clause).Value}); the simulator does not end it early.");
+            endsOnDamage = EndsOnDamageCondition(clause, early, mentions, InSpans(conditional, early.Index + offset));
+            if (endsOnDamage is null)
+            {
+                _log.Approximated(where, $"Its condition ends early in the text ({early.Value}); the simulator does not end it early.");
+            }
+            else if (WakeByAction().IsMatch(clause[ProseText.SentenceStart(clause, early.Index)..ProseText.SentenceEnd(clause, early.Index)]))
+            {
+                // 2014 brass dragons' Sleep Breath: damage wakes the target (simulated); an ally's action to wake it is not.
+                _log.Approximated(where, "Waking it with an ally's action is not simulated; damage wakes it.");
+            }
+            else if (OutOfSight().IsMatch(clause[ProseText.SentenceStart(clause, early.Index)..ProseText.SentenceEnd(clause, early.Index)]))
+            {
+                // 2024 nalfeshnee Horror Nimbus: "until it takes damage, or until it ends its turn with the nalfeshnee out of line of sight".
+                _log.Approximated(where, "Ending it by losing line of sight is not simulated; damage ends it.");
+            }
         }
 
-        var mentions = ProseText.ConditionMentions(clause).Where(c => !InSpans(conditional, c.Index + offset)).ToList();
         var escape = ProseText.ReadEscapeDc(clause);
         var effects = new List<ConditionEffect>();
         foreach (var mention in mentions)
@@ -647,10 +726,47 @@ internal sealed partial class MonsterReading
                 Rounds = rounds,
                 EscapeDc = escapeDc,
                 SaveEnds = duration == StatBlockValues.Durations.SaveEnds && save is not null ? save with { OnSuccess = StatBlockValues.OnSuccess.None } : null,
+                EndsOnDamage = mention.Condition == endsOnDamage ? true : null,
             });
         }
 
         return effects.OrderBy(e => Array.IndexOf(Severity, e.Condition)).ToList();
+    }
+
+    /// <summary>
+    /// The condition an "if/until it takes damage" clause ends, or null when it is not the condition the action imposes: a
+    /// clause about damage that sits inside a conditional sentence ("If the saving throw fails by 5 or more, the target
+    /// is also unconscious…": the 2014 drow, pseudodragon and sprite) ends an unconsciousness the simulator does not
+    /// impose, so the imposed Poisoned keeps its warning (review S6). Other endings (a web or rope destroyed) are not
+    /// about damage and return null.
+    /// </summary>
+    private static string? EndsOnDamageCondition(string clause, Match early, IReadOnlyList<ConditionMention> mentions, bool insideConditional)
+    {
+        if (insideConditional || !early.Value.Contains("takes damage", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var start = ProseText.SentenceStart(clause, early.Index);
+        var end = ProseText.SentenceEnd(clause, early.Index);
+        var inSentence = mentions.Where(c => c.Index >= start && c.Index < end).Select(c => c.Condition).Distinct().ToList();
+        if (inSentence.Count == 1)
+        {
+            return inSentence[0];
+        }
+
+        if (inSentence.Count > 1)
+        {
+            return null;
+        }
+
+        var all = mentions.Select(c => c.Condition).Distinct().ToList();
+        if (WakeUp().IsMatch(clause[start..end]))
+        {
+            return all.Contains(StatBlockValues.Conditions.Unconscious) ? StatBlockValues.Conditions.Unconscious : null;
+        }
+
+        return all.Count == 1 ? all[0] : null;
     }
 
     /// <summary>
@@ -666,7 +782,7 @@ internal sealed partial class MonsterReading
     /// Death Glare: "If the target has 20 Hit Points or fewer, it drops to 0 Hit Points") is not a kill: a creature at
     /// 0 is dying, not dead, so it is warned, not read as a threshold.
     /// </summary>
-    private List<(int Start, int End)> ConditionalSpans(string text, string where, bool swallowIsConditional = true)
+    private List<(int Start, int End)> ConditionalSpans(string text, string where, bool swallowIsConditional = true, List<string>? charges = null)
     {
         var spans = new List<(int, int)>();
         var i = 0;
@@ -679,6 +795,17 @@ internal sealed partial class MonsterReading
             var sentence = text[i..end].Trim();
             var continuation = previous && Continuation().IsMatch(sentence);
             previous = false;
+            if (charges is not null && !continuation && ChargeSentence().IsMatch(sentence))
+            {
+                // 2024 "If the target is a Large or smaller creature and the boar moved 20+ feet straight toward it
+                // immediately before the hit, …": read by the caller as a charge rider, so it is left out of the plain reading
+                // without a warning of its own.
+                spans.Add((i, end));
+                charges.Add(sentence);
+                i = end == i ? i + 1 : end;
+                continue;
+            }
+
             if (!KillClause().IsMatch(sentence) &&
                 (continuation ||
                  (sentence.StartsWith("If ", StringComparison.Ordinal) && !PlainIf().IsMatch(sentence)) ||
@@ -711,6 +838,54 @@ internal sealed partial class MonsterReading
 
         return spans;
     }
+
+    /// <summary>
+    /// A 2024 charge sentence's riders: "…, the target takes an extra 3 (1d6) Piercing damage and has the Prone condition."
+    /// and the allosaurus's "…, the target has the Prone condition, and the allosaurus can make one Bite attack against
+    /// it." The size test ("Large or smaller") is the riders' <see cref="ActionEffect.MaxSize"/>.
+    /// </summary>
+    private static List<ActionEffect> ChargeRidersOf(string sentence)
+    {
+        var riders = new List<ActionEffect>();
+        var size = ProseText.ReadMaxSize(sentence);
+        var comma = sentence.IndexOf("before the hit,", StringComparison.OrdinalIgnoreCase);
+        var rest = comma < 0 ? sentence : sentence[(comma + "before the hit,".Length)..];
+        if (ProseText.DamageMentions(rest).FirstOrDefault() is { } extra)
+        {
+            riders.Add(new ActionEffect { Kind = StatBlockValues.EffectKinds.Damage, Damage = [new DamageRoll(extra.Dice, extra.Type)], MaxSize = size, Charge = true });
+        }
+
+        if (rest.Contains("Prone condition", StringComparison.OrdinalIgnoreCase))
+        {
+            var follow = ChargeFollowUp().Match(rest);
+            riders.Add(new ActionEffect
+            {
+                Kind = StatBlockValues.EffectKinds.Condition,
+                Condition = new ConditionEffect { Condition = StatBlockValues.Conditions.Prone, Duration = StatBlockValues.Durations.UntilStands },
+                MaxSize = size,
+                Charge = true,
+                FollowUp = follow.Success ? Capitalize(follow.Groups["atk"].Value.ToLowerInvariant()) : null,
+            });
+        }
+
+        return riders;
+    }
+
+    /// <summary>
+    /// What a charging hit adds when the text gives a second damage in place of the first: the difference, in dice where it
+    /// can be written (1d4 over 1 is "1d4-1") and otherwise the difference of the means (2d8+2 over 2d6+2 is 2).
+    /// </summary>
+    private static DamageFormula ExtraOver(DamageFormula basic, DamageFormula alternative)
+    {
+        if (!basic.HasDice)
+        {
+            return DamageFormula.Of(alternative.Dice, alternative.Flat - basic.Flat);
+        }
+
+        return DamageFormula.Constant(Math.Max(0, (int)Math.Round(Mean(alternative) - Mean(basic), MidpointRounding.AwayFromZero)));
+    }
+
+    private static double Mean(DamageFormula formula) => formula.Flat + formula.Dice.Sum(d => (d.Negative ? -1 : 1) * d.Count * (d.Sides + 1) / 2.0);
 
     private static bool InSpans(IReadOnlyList<(int Start, int End)> spans, int index) => spans.Any(s => index >= s.Start && index < s.End);
 
@@ -834,10 +1009,38 @@ internal sealed partial class MonsterReading
             WarnOngoingDropped(ongoing, string.Empty, where);
         }
 
-        WarnUntracked(failure, conditional, where);
+        // Q1 (FEAT-N check FN4): a save action's hit point maximum drain ("The target's hit point maximum is reduced by an
+        // amount equal to the damage taken": the 2014 succubus; the 2024 wight, succubus and vampires). The action's own save
+        // decides the damage, so the drain has no save of its own and takes whatever damage the target took (half on a
+        // success where the text deals half: 2014 and 2024 succubus). It is read from the whole text: the 2024 succubus says
+        // it under "Failure or Success", outside the failure region.
+        var untracked = conditional;
+        var drain = DrainClause().Match(text);
+        var onHit = new List<ActionEffect>();
+        if (drain.Success)
+        {
+            onHit.Add(new ActionEffect
+            {
+                Kind = StatBlockValues.EffectKinds.MaxHpReduction,
+                DrainType = drain.Groups["type"].Success ? ProseText.DamageType(drain.Groups["type"].Value) : null,
+                HealsSource = HealsFromDrain().IsMatch(text[drain.Index..ProseText.SentenceEnd(text, drain.Index)]) ? true : null,
+            });
+
+            // The sentences about the maximum are simulated now (the untracked scan skips them).
+            var skip = conditional.ToList();
+            foreach (var mention in HitPointMaximum().Matches(failure).Cast<System.Text.RegularExpressions.Match>())
+            {
+                skip.Add((ProseText.SentenceStart(failure, mention.Index), ProseText.SentenceEnd(failure, mention.Index)));
+            }
+
+            untracked = skip;
+        }
+
+        WarnUntracked(failure, untracked, where);
         var condition = conditions.Count > 0 ? WithOngoing(conditions[0], ongoing) : null;
         return new StatBlockAction
         {
+            OnHit = onHit,
             Name = name,
             Kind = StatBlockValues.ActionKinds.Save,
             Slot = slot,
@@ -1069,6 +1272,33 @@ internal sealed partial class MonsterReading
 
     [GeneratedRegex(@"(?:,|—)?\s*or\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex AlternativeBefore();
+
+    [GeneratedRegex(@"^If (?:the )?target is (?:an? )?[A-Za-z]+ or smaller(?: creature)? and the [A-Za-z ]+? moved \d+\+ feet straight toward it immediately before the hit,", RegexOptions.IgnoreCase)]
+    private static partial Regex ChargeSentence();
+
+    [GeneratedRegex(@"\bif the [A-Za-z ]+? moved \d+\+ feet straight toward the target immediately before the hit", RegexOptions.IgnoreCase)]
+    private static partial Regex ChargeAlternative();
+
+    [GeneratedRegex(@"can make one (?<atk>[A-Za-z]+) attack against it", RegexOptions.IgnoreCase)]
+    private static partial Regex ChargeFollowUp();
+
+    [GeneratedRegex(@"hit point maximum (?:is reduced|reduced|decreases) by an amount equal to the (?:(?<type>[a-z]+) )?damage taken", RegexOptions.IgnoreCase)]
+    private static partial Regex DrainClause();
+
+    [GeneratedRegex(@"\bregains hit points equal to that amount", RegexOptions.IgnoreCase)]
+    private static partial Regex HealsFromDrain();
+
+    [GeneratedRegex(@"\bhit point maximum", RegexOptions.IgnoreCase)]
+    private static partial Regex HitPointMaximum();
+
+    [GeneratedRegex(@"\b(?:wake|wakes|awake)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex WakeUp();
+
+    [GeneratedRegex(@"(?:uses|takes) an action to (?:wake|shake)", RegexOptions.IgnoreCase)]
+    private static partial Regex WakeByAction();
+
+    [GeneratedRegex(@"out of line of sight", RegexOptions.IgnoreCase)]
+    private static partial Regex OutOfSight();
 
     [GeneratedRegex(@"^\s*(?:In addition,\s*)?At the (?:start|end) of each\b", RegexOptions.IgnoreCase)]
     private static partial Regex OngoingLead();

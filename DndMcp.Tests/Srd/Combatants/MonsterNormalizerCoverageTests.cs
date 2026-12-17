@@ -40,15 +40,17 @@ public sealed partial class MonsterNormalizerCoverageTests
     /// <summary>
     /// The warnings by code. A change here is a change in what the simulator understands about the SRD: review the
     /// warnings file the normalizer produces (every warning names its monster, where and why) before updating a number.
+    /// Stage 3 final (FEAT-PIN P1, measured): 2014 not_modelled 176 and approximated 123, 2024 not_modelled 125 and approximated 144;
+    /// P1 itself moves no warning (U-FEAT estimated 171 / 115 and 130 / 130).
     /// </summary>
     [Theory]
-    [InlineData("2014", StatBlockValues.WarningCodes.NotModelled, 211)]
-    [InlineData("2014", StatBlockValues.WarningCodes.Approximated, 96)]
+    [InlineData("2014", StatBlockValues.WarningCodes.NotModelled, 176)]
+    [InlineData("2014", StatBlockValues.WarningCodes.Approximated, 123)] // Stage 3 wave 1 merge: FEAT-N +21, FEAT-S +7, FEAT-PIN Q1 -1 (the succubus/incubus drain); was 96
     [InlineData("2014", StatBlockValues.WarningCodes.UnresolvedReference, 0)]
     [InlineData("2014", StatBlockValues.WarningCodes.DataConflict, 0)]
     [InlineData("2014", StatBlockValues.WarningCodes.Unparsed, 0)]
-    [InlineData("2024", StatBlockValues.WarningCodes.NotModelled, 180)]
-    [InlineData("2024", StatBlockValues.WarningCodes.Approximated, 116)]
+    [InlineData("2024", StatBlockValues.WarningCodes.NotModelled, 125)] // Stage 3 wave 1 merge: FEAT-N -24, FEAT-S -31; was 180
+    [InlineData("2024", StatBlockValues.WarningCodes.Approximated, 144)] // Stage 3 wave 1 merge: FEAT-N +13, FEAT-S +19, FEAT-PIN Q1 -4 (wight, vampire, bat form, spawn drains); was 116
     [InlineData("2024", StatBlockValues.WarningCodes.UnresolvedReference, 0)]
     [InlineData("2024", StatBlockValues.WarningCodes.DataConflict, 0)]
     [InlineData("2024", StatBlockValues.WarningCodes.Unparsed, 0)]

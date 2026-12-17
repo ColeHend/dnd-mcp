@@ -11,14 +11,40 @@
     "targets": 4, "upcast_targets": 1,
     "note": "The first target and three more bolts: four creatures."
   },
+  "charm-person": {
+    "kind": "save", "save": "wis", "on_success": "none", "save_advantage": true,
+    "condition": {"condition": "charmed", "duration": "fight", "ends_on_damage": true},
+    "upcast_targets": 1,
+    "note": "It targets humanoids only; the simulator does not check creature types."
+  },
+  "command": {
+    "kind": "save", "save": "wis", "on_success": "none",
+    "condition": {"condition": "prone", "duration": "until_end_of_target_turn", "loses_turns": true},
+    "upcast_targets": 1,
+    "approximation": "Command is simulated as Grovel: the target falls Prone and loses its next turn."
+  },
   "cone-of-cold": {
     "kind": "save", "save": "con", "on_success": "half",
     "damage": [{"dice": "8d8", "type": "cold"}],
     "upcast": [{"dice": "1d8", "type": "cold"}],
     "area": {"shape": "cone", "size": 60}
   },
+  "counterspell": {
+    "kind": "counter"
+  },
   "cure-wounds": {
     "kind": "heal", "heal": "2d8", "heal_modifier": true, "upcast_heal": "2d8"
+  },
+  "dominate-monster": {
+    "kind": "save", "save": "wis", "on_success": "none", "save_advantage": true,
+    "condition": {"condition": "charmed", "duration": "rounds", "rounds": 10, "loses_turns": true, "save_on_damage": true},
+    "approximation": "A dominated creature loses its turns (Charmed, saving each time it takes damage); it is not turned against its allies."
+  },
+  "dominate-person": {
+    "kind": "save", "save": "wis", "on_success": "none", "save_advantage": true,
+    "condition": {"condition": "charmed", "duration": "rounds", "rounds": 10, "loses_turns": true, "save_on_damage": true},
+    "note": "It targets humanoids only; the simulator does not check creature types.",
+    "approximation": "A dominated creature loses its turns (Charmed, saving each time it takes damage); it is not turned against its allies."
   },
   "eldritch-blast": {
     "kind": "attack", "attack": "ranged",
@@ -30,6 +56,12 @@
     "condition": {"condition": "restrained", "duration": "until_escape"},
     "area": {"shape": "cube", "size": 20},
     "approximation": "The plants (a 20-foot square, counted as a cube) restrain creatures in the area when it is cast; the escape check is Strength (Athletics) in the text, where the simulator lets the target use its better of Strength and Dexterity."
+  },
+  "fear": {
+    "kind": "save", "save": "wis", "on_success": "none",
+    "condition": {"condition": "frightened", "duration": "save_ends", "rounds": 10, "loses_turns": true},
+    "area": {"shape": "cone", "size": 30},
+    "approximation": "Frightened and loses its turns, saving at the end of each."
   },
   "finger-of-death": {
     "kind": "save", "save": "con", "on_success": "half",
@@ -136,6 +168,11 @@
     "kill_at_or_below_hp": 100,
     "note": "A target with 100 Hit Points or fewer dies outright; one with more takes the 12d12 Psychic damage."
   },
+  "power-word-stun": {
+    "kind": "auto_hit", "save": "con", "condition_at_or_below_hp": 150,
+    "condition": {"condition": "stunned", "duration": "save_ends"},
+    "note": "A target with 150 hit points or fewer is stunned and saves at the end of each of its turns; one with more is not affected (the 2024 text's Speed 0 until the start of the caster's next turn is not simulated)."
+  },
   "ray-of-sickness": {
     "kind": "attack", "attack": "ranged",
     "damage": [{"dice": "2d8", "type": "poison"}],
@@ -162,6 +199,12 @@
   "shield": {
     "kind": "parry", "ac_bonus": 5,
     "note": "Its +5 AC lasts until the start of the caster's next turn, including against the triggering attack; the simulator keeps it up for every attack until then."
+  },
+  "sleep": {
+    "kind": "save", "save": "wis", "on_success": "none",
+    "condition": {"condition": "incapacitated", "duration": "until_end_of_target_turn", "ends_on_damage": true},
+    "area": {"shape": "sphere", "size": 5},
+    "approximation": "Sleep's second save, to Unconscious, is not simulated."
   },
   "spirit-guardians": {
     "kind": "save", "save": "wis", "on_success": "half",

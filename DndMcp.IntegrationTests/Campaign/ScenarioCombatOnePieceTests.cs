@@ -638,13 +638,16 @@ public sealed class ScenarioCombatOnePieceTests(ScenarioCombatOnePiecePlay play)
             play.PlannedSimulation[..at]);
         Assert.Equal(play.SimulationExplicit, play.PlannedSimulation[at..]);
 
-        // As measured on D7's rules (no level offset in the archetype: FIX §4.7's 92.55% was at level 9).
+        // As measured on D7's rules (no level offset in the archetype: FIX §4.7's 92.55% was at level 9), re-taken in Stage 2
+        // (0.7.2) when the barbarian archetype gained Reckless Attack and Rage's resistance began following Rage, and in
+        // Stage 3 (DEFLECT, S3-D4) when the 2024 Monk 8 gained Deflect Attacks (95.35% → 98.95%: the Aboleth's bludgeoning
+        // Tentacle and Lash hits lose 1d10 + Dex + 8 once a round).
         var text = play.SimulationExplicit;
         Assert.StartsWith("# Fight simulation: Björn Mountainfell, The amethyst Dragon Slayer, The fishman monk vs Aboleth\n\n" +
-                          "**The party wins 85.4%** of 2,000 fights (95% CI 83.78–86.88%).\n" +
-                          "A party member dies or is left dying: 48.05% (45.87–50.24%) · dies 1.5% (1.05–2.13%) · left dying 47.65% (45.47–49.84%).\n", text, StringComparison.Ordinal);
-        Assert.Contains("\nParty defeated (every PC at 0 HP: a TPK unless the enemies leave) 14.6% (13.12–16.22%) · draw at round 20 0% (0–0.19%).\n", text, StringComparison.Ordinal);
-        Assert.Contains("Rounds: mean 3.55 (95% CI 3.52–3.59), median 3, 90th percentile 5.\n", text, StringComparison.Ordinal);
+                          "**The party wins 98.95%** of 2,000 fights (95% CI 98.4–99.31%).\n" +
+                          "A party member dies or is left dying: 19.75% (18.06–21.55%) · dies 0% (0–0.19%) · left dying 19.75% (18.06–21.55%).\n", text, StringComparison.Ordinal);
+        Assert.Contains("\nParty defeated (every PC at 0 HP: a TPK unless the enemies leave) 1.05% (0.69–1.6%) · draw at round 20 0% (0–0.19%).\n", text, StringComparison.Ordinal);
+        Assert.Contains("Rounds: mean 3.06 (95% CI 3.04–3.09), median 3, 90th percentile 4.\n", text, StringComparison.Ordinal);
         Assert.Contains("| Björn Mountainfell | party | archetype barbarian (level 8, 2024) | 15 | 85.0 |", text, StringComparison.Ordinal);
         Assert.Contains("| The amethyst Dragon Slayer | party | build \"Amethyst Dragon Slayer L8 (fixture)\" (level 8, 2024) | 16 | 68.0 |", text, StringComparison.Ordinal);
         Assert.Contains("| The fishman monk | party | archetype monk (level 8, 2024) | 16 | 59.0 |", text, StringComparison.Ordinal);
@@ -662,8 +665,8 @@ public sealed class ScenarioCombatOnePieceTests(ScenarioCombatOnePiecePlay play)
         Assert.EndsWith("\n\n- Fought in a lair: in-lair legendary counts are simulated; lair actions are not.\n\n", play.LairSimulation[..at], StringComparison.Ordinal);
         var report = play.LairSimulation[at..];
         Assert.StartsWith("# Fight simulation: Björn Mountainfell, The amethyst Dragon Slayer, The fishman monk vs Aboleth\n\n" +
-                          "**The party wins 85.4%** of 2,000 fights (95% CI 83.78–86.88%).\n" +
-                          "A party member dies or is left dying: 48.1% (45.92–50.29%) · dies 1.5% (1.05–2.13%) · left dying 47.7% (45.52–49.89%).\n", report, StringComparison.Ordinal);
+                          "**The party wins 98.95%** of 2,000 fights (95% CI 98.4–99.31%).\n" +
+                          "A party member dies or is left dying: 19.8% (18.11–21.6%) · dies 0% (0–0.19%) · left dying 19.8% (18.11–21.6%).\n", report, StringComparison.Ordinal);
         Assert.Contains("- In a lair: legendary action and Legendary Resistance counts are the in-lair ones where the stat block has them; lair actions themselves " +
                         "are never simulated.\n", report, StringComparison.Ordinal);
     }
@@ -708,8 +711,8 @@ public sealed class ScenarioCombatOnePieceTests(ScenarioCombatOnePiecePlay play)
         Assert.Contains("| The fishman monk | party | archetype monk (level 8, 2024) | 16 | 7.0 |", first, StringComparison.Ordinal);
         Assert.Contains("| Aboleth | enemy | monster 2024/monster/aboleth | 17 | 13.0 |", first, StringComparison.Ordinal);
         Assert.Contains("- Resumed from a live fight in round 3 at The fishman monk's turn, in its order:", first, StringComparison.Ordinal);
-        Assert.Contains("**The party wins 99.65%** of 2,000 fights (95% CI 99.28–99.83%).\n", first, StringComparison.Ordinal);
-        Assert.Contains("Rounds: mean 1.04 (95% CI 1.03–1.05), median 1, 90th percentile 1.\n", first, StringComparison.Ordinal);
+        Assert.Contains("**The party wins 99.95%** of 2,000 fights (95% CI 99.72–99.99%).\n", first, StringComparison.Ordinal);
+        Assert.Contains("Rounds: mean 1.01 (95% CI 1.01–1.01), median 1, 90th percentile 1.\n", first, StringComparison.Ordinal);
     }
 
     // A PC's "### Sheet" block of an author campaign_get (up to its "### Author" section).

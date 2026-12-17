@@ -124,4 +124,37 @@ public sealed class DndMcpServerOptions
                         !((dataSet || databaseSet) && w.StartsWith(DndMcpPaths.CampaignDatabaseVariable, StringComparison.Ordinal)))
             .ToList();
     }
+
+    /// <summary>
+    /// The refusal text for every campaign write when <c>DND_MCP_DATA_DIR</c> or <c>DND_MCP_DB</c> was set but ignored
+    /// (a relative path, a <c>~</c> with no home directory), else null. The cache variable is left out: srd.db is
+    /// disposable. An explicit <see cref="DataDirectory"/> or <see cref="CampaignDatabase"/> (tests, the harness) already
+    /// removes the matching warning, so they are never refused. Why: an ignored override sends campaign data to the
+    /// default directory, which may hold the user's real campaigns (the 2026-12-13 probe incident).
+    /// </summary>
+    public string? CampaignWriteRefusal()
+    {
+        var ignored = PathWarnings()
+            .Where(w => w.StartsWith(DndMcpPaths.DataDirectoryVariable, StringComparison.Ordinal) ||
+                        w.StartsWith(DndMcpPaths.CampaignDatabaseVariable, StringComparison.Ordinal))
+            .ToList();
+        if (ignored.Count == 0)
+        {
+            return null;
+        }
+
+        string where;
+        try
+        {
+            where = $"The server would otherwise use {ResolveCampaignDatabasePath()}, which may not be the campaigns you meant. ";
+        }
+        catch (InvalidOperationException)
+        {
+            where = string.Empty;
+        }
+
+        return "Campaign writes are refused, because a setting for where campaigns are kept was ignored. " +
+               string.Join(' ', ignored) + " " + where +
+               "Tell the user to fix the setting in the server's environment and restart the server. Nothing was changed.";
+    }
 }

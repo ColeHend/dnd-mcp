@@ -515,9 +515,20 @@ internal static class StartPreparation
         return (modifiers, attacks);
     }
 
-    /// <summary>A build resource's uses in a fresh fight, by its label (<see cref="StartNameMatches.FreshUses"/>), or null.</summary>
-    public static int? FreshUses(CombatantTemplate template, string name) =>
-        template.Pc?.Resources.FirstOrDefault(r => Same(r.Label, name)) is { } resource ? resource.Uses : null;
+    /// <summary>
+    /// A build resource's uses in a fresh fight, by its label, or a slot pool's size by its name ("slot:3", "arcanum:6";
+    /// Stage 2, WIRE X5: an archetype caster's slots are pools), or null (<see cref="StartNameMatches.FreshUses"/>).
+    /// </summary>
+    public static int? FreshUses(CombatantTemplate template, string name)
+    {
+        if (template.Pc?.Resources.FirstOrDefault(r => Same(r.Label, name)) is { } resource)
+        {
+            return resource.Uses;
+        }
+
+        var pool = Array.FindIndex(template.PoolNames, p => Same(p, name));
+        return pool >= 0 ? template.PoolSizes[pool] : null;
+    }
 
     /// <summary>Whether a <see cref="CombatantStart.Concentration"/> label is the build's own concentration modifier.</summary>
     public static bool IsConcentrationModifier(CombatantTemplate template, string label) =>

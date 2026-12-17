@@ -84,6 +84,14 @@ public sealed class SimulateTools
     private const string Example =
         "{\"party\": [{\"archetype\": \"fighter\", \"level\": 5, \"count\": 4}], \"enemies\": [{\"monster\": \"ogre\", \"count\": 3}], \"seed\": 42}";
 
+    /// <summary>
+    /// The whole published cost of <c>custom_monsters</c> (Stage 3, 3.1): each nested shape inline, because the parameter is
+    /// untyped (a typed copy of <see cref="CustomStatBlockSpec"/> would pass the schema budget). The argument guard checks
+    /// the value against the generated schema, so a misspelt field gets a did-you-mean.
+    /// </summary>
+    private const string CustomMonstersDescription =
+        "Homebrew or non-SRD stat blocks that monster entries name: [{name, based_on (an SRD monster to start from; give only the changes), cr, ac, hp, abilities {str: 18, ...}, saves {dex: 5, ...}, speed {walk: 30}, resistances, immunities, vulnerabilities (lists of damage types or \"nonmagical\"), condition_immunities, traits [\"magic_resistance\", \"ignores_fields\", ...] (a list of words), sneak_attack or martial_advantage (dice), regeneration {hp, stopped_by}, absorbs_spells {max_level, temp_hp}, absorb_damage (types that heal it), multiattack [{\"Claw\": 3}], actions: [{name, to_hit or save {ability, dc, on_success}, damage (\"2d8+5\"), damage_type, riders [{damage, damage_type, save, condition}], area {shape, size}, condition {name, ends (save, escape, rounds, start_of_turn, end_of_turn, fight), rounds, escape_dc}, charge, drain, recharge (\"5-6\"), per_day, legendary_cost}], legendary_actions (uses a round), legendary_resistance (uses a day), not_modelled [\"Name: what it does\"]}]. A misspelt field gets a did-you-mean.";
+
     private const string EntryExample = "{\"monster\": \"Ogre\", \"count\": 3}";
 
     /// <summary>
@@ -171,34 +179,35 @@ public sealed class SimulateTools
     [Description(
         "Monte Carlo fights of a D&D 5e party vs enemies. Needs no campaign or sheets: class and level are enough.\n" +
         "Example: " + SmallestCall + "\n" +
-        "Gives P(party wins) with a 95% CI, P(defeat), P(draw), P(a party member dies or is left dying), rounds, per combatant damage, " +
-        "HP lost, kills and resources used, what it leaves out, assumptions. Exact DPR: balance_dpr; XP difficulty: " +
-        "encounter_difficulty.\n" +
-        "- party, enemies: lists of entries, each exactly one of:\n" +
+        "Gives P(party wins) (95% CI), P(defeat), P(draw), P(a party member dies or is left dying), rounds, per combatant stats, " +
+        "gaps, assumptions. Exact DPR: balance_dpr; XP difficulty: encounter_difficulty.\n" +
+        "- party, enemies: entries, each exactly one of:\n" +
         "  - archetype: fighter, barbarian, paladin, ranger, rogue, monk, cleric, druid, wizard, sorcerer, warlock or " +
-        "bard, with level 1-20 and edition; subclass-free (subclass features need a build);\n" +
+        "bard, with level 1-20 and edition; no subclasses (add features);\n" +
         "  - monster: an SRD monster's name or ref;\n" +
-        "  - build: as balance_dpr takes it, with hp and ac;\n" +
+        "  - build: balance_dpr's, with hp and ac;\n" +
         "  - character: a campaign character with a sheet (\"character:torch\").\n" +
-        "  Per entry also: count (1-20, e.g. {\"monster\": \"ogre\", \"count\": 3}), name, hp, ac, saves, initiative_bonus, " +
+        "  Per entry also: count (1-20, e.g. {\"monster\": \"ogre\", \"count\": 3}), features, name, hp, ac, saves, initiative_bonus, " +
         "position (front or back), death_saves; with count 1, current_hp, temp_hp, uses_left.\n" +
         "- encounter: a stored fight (\"current\", \"last\" or its name) as the sides (party, enemies append); from_state: " +
-        "true resumes the live fight from its HP, slots, conditions and turn. campaign: whose (default the active one).\n" +
+        "true resumes the live fight from its HP, slots, conditions and turn. campaign: whose (default: active).\n" +
         "- iterations: default 10,000 (max 100,000); or precision: run until P(win)'s 95% half-width is at most this. " +
-        "seed: repeats a result exactly.\n" +
-        "- round_cap (default 20, then a draw), edition (default the party's, else the campaign's), surprise (\"party\" " +
-        "or \"enemies\"), enemy_hp (\"average\" or \"roll\").\n" +
-        "- policies: {party: focus_fire|spread|threat, enemies: " +
-        "spread|focus_fire|threat|healer_first|break_concentration, legendary_resistance, healing, finish_downed, " +
-        "pcs_win_ties}.\n" +
-        "- replay: a fight's number, shown turn by turn.\n" +
-        "- compare: {member: 1-based party position, feature: as balance_compare's}: the same fights with and without it.\n" +
+        "seed: repeats a result.\n" +
+        "- round_cap (default 20), edition, surprise (party " +
+        "or enemies), enemy_hp (average or roll), magic_weapons (by_level, none, +1, +2, +3).\n" +
+        "- policies: {party, enemies, creatures {name: policy}: focus_fire|spread|threat|healer_first|break_concentration; " +
+        "legendary_resistance, healing, finish_downed, pcs_win_ties}.\n" +
+        "- replay: a fight's number, turn by turn.\n" +
+        "- compare: {member: party position, feature: as balance_compare's}: the fights with and without it.\n" +
+        "- antimagic: anti-magic fields (DC check or no magic) and creature traits.\n" +
+        "- custom_monsters: homebrew stat blocks for monster entries.\n" +
         "- rulings: as balance_dpr's.")]
     public async Task<string> Simulate(
+        [CheckedField("features", typeof(FeatureSpec[]))]
         [Description("The party: entries with archetype (+ level), monster, build (+ hp, ac) or character, and count, e.g. " +
                      "[{\"archetype\": \"fighter\", \"level\": 5, \"count\": 4}]. With encounter: added to its party.")]
         CombatantSpec[]? party = null,
-        [Description("The enemies: entries with the same fields as party, e.g. [" + EntryExample + "]. With encounter: added to its enemies.")]
+        [Description("The enemies: entries with the same fields as party, e.g. [" + EntryExample + "]. A non-SRD monster (a mind flayer) is a custom_monsters block named in monster. With encounter: added to its enemies.")]
         [SameShapeAs("party")] object? enemies = null,
         [Description("A stored fight of the campaign as the sides: current (the active one), last (the last ended) or its name. Instead of party and enemies, or with them.")]
         string? encounter = null,
@@ -223,6 +232,21 @@ public sealed class SimulateTools
                      "build)}, e.g. {\"member\": 1, \"feature\": {\"name\": \"Great Weapon Master\", \"modifiers\": [...]}}.")]
         [CheckedAs(typeof(CompareSpec))] object? compare = null,
         [Description("Table rulings for every build, each false by default, as balance_dpr's.")] RulingsSpec? rulings = null,
+        [Description("Party archetypes' weapons: \"by_level\" (default: a +1 weapon from level 11), \"none\", or \"+1\", \"+2\" or \"+3\" from " +
+                     "level 1. Builds, monsters and enemy archetypes keep their own.")]
+        [AIParameterName("magic_weapons")] string? magicWeapons = null,
+        [Description("Anti-magic fields and creature traits, e.g. {\"fields\": [{\"kind\": \"check\", \"dc\": 15, \"carried_by\": \"Guard\", " +
+                     "\"converge\": true}], \"creatures\": [{\"name\": \"Guard\", \"ignores_fields\": true}]}. kind \"check\": each spell cast in the " +
+                     "field, or at a creature in it, needs a DC check with the caster's spellcasting ability (a failure spends the slot); " +
+                     "\"full\": no spells, magical effects or magic items. Anchor: carried_by an entry's name (object optional), object " +
+                     "{side, position, ac, hp, immune, burst {dice, type, save, dc}} (an inert thing the other side attacks; its burst hits the foes next to it " +
+                     "when destroyed), or covers \"all\", \"party\" or \"enemies\". converge: two converging fields on a " +
+                     "creature make it full. Creatures: ignores_fields, hits_end_concentration, absorbs_spells {max_level, temp_hp}. " +
+                     "A build's save_effect counts as a spell in a field unless \"magical\": false.")]
+        [CheckedAs(typeof(AntimagicSpec))] object? antimagic = null,
+        [Description(CustomMonstersDescription)]
+        [CheckedAs(typeof(CustomStatBlockSpec[]))]
+        [AIParameterName("custom_monsters")] object? customMonsters = null,
         RequestContext<CallToolRequestParams>? context = null,
         CancellationToken cancellationToken = default)
     {
@@ -240,7 +264,7 @@ public sealed class SimulateTools
         {
             var work = SimulateAsync(
                 new SimulateCall(party, enemies, encounter, fromState, campaign, iterations, seed, roundCap, edition, surprise, enemyHp, precision,
-                    replay, policies, compare, rulings),
+                    replay, policies, compare, rulings, magicWeapons, antimagic, customMonsters),
                 pump,
                 call.Token);
             if (SessionEnded is { } ended && await Task.WhenAny(work, ended) != work)
@@ -271,7 +295,8 @@ public sealed class SimulateTools
     /// <summary>One call's arguments, as bound.</summary>
     private sealed record SimulateCall(
         CombatantSpec[]? Party, object? Enemies, string? Encounter, bool? FromState, string? Campaign, int? Iterations, ulong? Seed, int? RoundCap,
-        string? Edition, string? Surprise, string? EnemyHp, double? Precision, int? Replay, PolicySpec? Policies, object? Compare, RulingsSpec? Rulings);
+        string? Edition, string? Surprise, string? EnemyHp, double? Precision, int? Replay, PolicySpec? Policies, object? Compare, RulingsSpec? Rulings,
+        string? MagicWeapons, object? Antimagic, object? CustomMonsters);
 
     /// <summary>
     /// The call itself: read the campaign's part (the encounter, the <c>character</c> entries' sheets) when the call names
@@ -284,6 +309,12 @@ public sealed class SimulateTools
         var resume = call.FromState ?? false;
         var fight = string.IsNullOrWhiteSpace(call.Encounter) ? resume ? EncounterResolver.Current : null : call.Encounter;
         CheckSides(call, fight, resume);
+        var customSpecs = CustomMonsters(call.CustomMonsters);
+        if (resume && customSpecs.Count > 0)
+        {
+            throw new DndInputException(
+                "from_state resumes the fight as it stands, so custom_monsters cannot add to it; leave custom_monsters out, or simulate without from_state.");
+        }
 
         var partyEntries = call.Party ?? [];
         var enemyEntries = Enemies(call.Enemies);
@@ -340,8 +371,14 @@ public sealed class SimulateTools
         enemyEntries = Unquoted(enemyEntries, "enemies", readAs);
         var countProblems = new List<string>();
         var counted = new Dictionary<(string List, int Item), (string Typed, int Count, bool OneAssumed)>();
-        partyEntries = await CountsInNamesAsync(partyEntries, "party", LookupEdition, counted, countProblems, progress, cancellationToken);
-        enemyEntries = await CountsInNamesAsync(enemyEntries, "enemies", LookupEdition, counted, countProblems, progress, cancellationToken);
+
+        // A monster entry that names a custom block (3.1, B3) is that block, matched before any SRD lookup; a block's name
+        // shadows an SRD monster's, with no line.
+        var customAt = new Dictionary<(string List, int Item), int>();
+        partyEntries = MatchCustom(partyEntries, "party", customSpecs, customAt, readAs, countProblems);
+        enemyEntries = MatchCustom(enemyEntries, "enemies", customSpecs, customAt, readAs, countProblems);
+        partyEntries = await CountsInNamesAsync(partyEntries, "party", LookupEdition, counted, customAt, countProblems, progress, cancellationToken);
+        enemyEntries = await CountsInNamesAsync(enemyEntries, "enemies", LookupEdition, counted, customAt, countProblems, progress, cancellationToken);
         DslProblems.ThrowIfAny(countProblems, "simulation");
 
         var sides = new[] { (List: "party", Entries: partyEntries), (List: "enemies", Entries: enemyEntries) };
@@ -351,7 +388,7 @@ public sealed class SimulateTools
             var (list, entries) = sides[side];
             for (var item = 0; item < entries.Length; item++)
             {
-                if (entries[item] is { Monster: { } monster, Build: null, Archetype: null } entry)
+                if (entries[item] is { Monster: { } monster, Build: null, Archetype: null } entry && !customAt.ContainsKey((list, item)))
                 {
                     var where = Where(list, item, entry);
                     if (string.IsNullOrWhiteSpace(monster))
@@ -361,14 +398,31 @@ public sealed class SimulateTools
                     }
 
                     var lookupEdition = LookupEdition(entry);
-                    requests.Add((side, item, new StatBlockRequest(monster, lookupEdition, Wording(where, entry, lookupEdition))));
+                    requests.Add((side, item, new StatBlockRequest(monster, lookupEdition, Wording(where, entry, lookupEdition, customSpecs))));
                 }
             }
         }
 
-        var resolved = requests.Count == 0
-            ? []
-            : await _statBlocks.ResolveAsync(requests.Select(r => r.Request).ToList(), progress, cancellationToken);
+        // Each custom block's based_on is resolved in the same batch as the SRD entries, so one refusal lists every problem.
+        var baseAt = new int[customSpecs.Count];
+        var baseRequests = new List<StatBlockRequest>();
+        for (var i = 0; i < customSpecs.Count; i++)
+        {
+            baseAt[i] = -1;
+            if (!string.IsNullOrWhiteSpace(customSpecs[i].BasedOn))
+            {
+                var block = customSpecs[i];
+                baseAt[i] = baseRequests.Count;
+                baseRequests.Add(new StatBlockRequest(
+                    block.BasedOn!.Trim(),
+                    LookupEdition(new CombatantSpec { Edition = block.Edition }),
+                    StatBlockService.Wording(CustomWhere(i, block) + " based_on", "fight", CustomBasedOnAdvice)));
+            }
+        }
+
+        var everyone = requests.Select(r => r.Request).Concat(baseRequests).ToList();
+        var resolvedAll = everyone.Count == 0 ? [] : await _statBlocks.ResolveAsync(everyone, progress, cancellationToken);
+        var resolved = resolvedAll.Take(requests.Count).ToList();
 
         var blocks = new Dictionary<(int Side, int Item), StatBlock>();
         for (var i = 0; i < requests.Count; i++)
@@ -376,11 +430,23 @@ public sealed class SimulateTools
             blocks[(requests[i].Side, requests[i].Item)] = resolved[i].Block;
         }
 
+        var notes = new List<string>();
+        if (customSpecs.Count > 0)
+        {
+            var built = BuildCustom(customSpecs, customAt, baseAt.Select(a => a < 0 ? null : resolvedAll[requests.Count + a].Block).ToList(), LookupEdition(new CombatantSpec()), notes, readAs);
+            foreach (var ((list, item), index) in customAt)
+            {
+                if (index >= 0)
+                {
+                    blocks[(list == "party" ? 0 : 1, item)] = built[index];
+                }
+            }
+        }
+
         // The fight's rules as the Domain will settle them: the call's edition, the encounter's, the first party entry's,
         // else (a party led by a monster) that monster's stat block's, else 2024.
         var fightRules = fightEdition ?? partyEdition ??
                          (partyEntries.Length > 0 && blocks.TryGetValue((0, 0), out var leader) && simulation is null ? leader.Edition : DslValues.Editions.Default);
-        var notes = new List<string>();
         var byRef = new List<(string Where, string Edition, string Line)>();
         for (var i = 0; i < requests.Count; i++)
         {
@@ -446,7 +512,11 @@ public sealed class SimulateTools
             Policies = call.Policies,
             Compare = Compare(call.Compare),
             Rulings = call.Rulings,
+            MagicWeapons = call.MagicWeapons,
+            Antimagic = Antimagic(call.Antimagic),
             Lair = simulation?.Lair ?? false,
+            // Every run the tool makes says how much its result rests on how the enemies pick targets (Stage 2 item 2.8).
+            Sensitivity = true,
             Resume = simulation?.Resume,
         };
 
@@ -691,7 +761,7 @@ public sealed class SimulateTools
                 }
 
                 assumptions.AddRange(simulated.Assumptions);
-                expanded[item] = simulated.Entry with { Character = null };
+                expanded[item] = simulated.Entry with { Character = null, Features = entry.Features };
             }
             catch (DndInputException ex)
             {
@@ -802,8 +872,63 @@ public sealed class SimulateTools
         }
     }
 
+    /// <summary>
+    /// <c>antimagic</c> as an <see cref="AntimagicSpec"/> (lane ANTI). Published untyped, like <c>compare</c>, and checked by
+    /// the argument guard against <see cref="AntimagicSpec"/>'s schema, then read here with the options the SDK would have
+    /// bound it with; the Domain checks the values (<c>AntimagicPreparation</c>).
+    /// </summary>
+    private static AntimagicSpec? Antimagic(object? antimagic)
+    {
+        if (antimagic is null || antimagic is JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
+        {
+            return null;
+        }
+
+        if (antimagic is not JsonElement { ValueKind: JsonValueKind.Object } element)
+        {
+            throw new DndInputException("antimagic must be an object: {\"fields\": [{\"kind\": \"check\", \"dc\": 15, \"covers\": \"all\"}], \"creatures\": […]}.");
+        }
+
+        try
+        {
+            return element.Deserialize<AntimagicSpec>(McpJson.Options);
+        }
+        catch (JsonException ex)
+        {
+            throw new DndInputException($"antimagic could not be read at '{ex.Path}'; it takes fields and creatures.", ex);
+        }
+    }
+
     private static IReadOnlyList<SimulationCombatant> Combatants(CombatantSpec[] entries, int side, IReadOnlyDictionary<(int Side, int Item), StatBlock> blocks) =>
-        entries.Select((entry, item) => new SimulationCombatant(entry, blocks.GetValueOrDefault((side, item)))).ToList();
+        entries.Select((entry, item) => new SimulationCombatant(entry, blocks.GetValueOrDefault((side, item)), Features: Features(entry.Features, side, item))).ToList();
+
+    /// <summary>
+    /// An entry's <c>features</c> as <see cref="FeatureSpec"/>s (Stage 3, 3.3), read with the options the SDK would have bound
+    /// them with: a list, or one object as a one-item list. Published untyped and checked by the argument guard against
+    /// <see cref="FeatureSpec"/>'s schema (<see cref="CheckedFieldAttribute"/>), so a failure here is a gap in the guard.
+    /// </summary>
+    private static IReadOnlyList<FeatureSpec>? Features(object? features, int side, int item)
+    {
+        if (features is null || features is JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
+        {
+            return null;
+        }
+
+        var where = $"{(side == 0 ? "party" : "enemies")} item {(item + 1).ToString(CultureInfo.InvariantCulture)}";
+        try
+        {
+            return features switch
+            {
+                JsonElement { ValueKind: JsonValueKind.Array } list => list.Deserialize<FeatureSpec[]>(McpJson.Options),
+                JsonElement { ValueKind: JsonValueKind.Object } one => [one.Deserialize<FeatureSpec>(McpJson.Options)!],
+                _ => throw new DndInputException($"{where}: features must be a list of features, each as balance_compare's feature: [{{\"name\": \"Great Weapon Master\", \"modifiers\": [...]}}]."),
+            };
+        }
+        catch (JsonException ex)
+        {
+            throw new DndInputException($"{where}: features could not be read at '{ex.Path}'; each feature takes name, attacks, modifiers, abilities and fighting_style.", ex);
+        }
+    }
 
     /// <summary>A canonical edition ("2014"/"2024") or null when absent or not an edition (the Domain names a bad one).</summary>
     private static string? Edition(string? text) =>
@@ -826,23 +951,24 @@ public sealed class SimulateTools
 
     /// <summary>
     /// balance_simulate's words around the shared monster lookup: items as the Domain counts them ("enemies item 1
-    /// (Orge)"), the stat block serves "this 2024 fight", and a creature the SRD lacks is a build with hp and ac: a complete
-    /// one that runs as given (contract Stage 1, 1.8), sized from the entry's own level (as a CR), hp and ac
-    /// (<see cref="SimulationInput.NotFoundBuild"/>). The old template's <c>"attacks": [...]</c> could not run, and models
-    /// that had to write the attacks themselves bracketed the fight or gave up on it.
+    /// (Orge)"), the stat block serves "this 2024 fight", and a creature the SRD lacks is a <c>custom_monsters</c> block: a
+    /// complete one that runs as given (contract Stage 1, 1.8; Stage 3, B5), sized from the entry's own level (as a CR), hp
+    /// and ac (<see cref="SimulationInput.NotFoundCustomBlock"/>). The old template's <c>"attacks": [...]</c> could not run,
+    /// and models that had to write the attacks themselves bracketed the fight or gave up on it. A block whose name is near
+    /// the entry's is named last.
     /// </summary>
-    private static MonsterLookupWording Wording(string where, CombatantSpec entry, string edition) => new(
+    private static MonsterLookupWording Wording(string where, CombatantSpec entry, string edition, IReadOnlyList<CustomStatBlockSpec> customs) => new(
         where,
         "fight",
         rules => $"in this {rules} fight",
-        "Give a monster's ref (e.g. \"2024/monster/ogre\") or its name; a creature the SRD lacks is a build with hp and ac.",
-        "For a creature not in the SRD, give it as a build with hp and ac instead of monster.",
+        "Give a monster's ref (e.g. \"2024/monster/ogre\") or its name; a creature the SRD lacks goes in custom_monsters.",
+        "For a creature not in the SRD, give its stat block in custom_monsters and name it in monster.",
         (_, close) =>
         {
             // A count written into the name ("4 wolves" whose plain name is no SRD monster either) stays out of the creature's
-            // name: the template carries it as count, and the model is told how to give it for an SRD monster, so it never
-            // simulates one invented "4 wolves". The example is built on the first close SRD name's ref, never on the text
-            // that just failed: {"monster": "liches", "count": 2} was refused in turn (review F-S1).
+            // name: the model is told how to give it for an SRD monster, so it never simulates one invented "4 wolves". The
+            // example is built on the first close SRD name's ref, never on the text that just failed: {"monster": "liches",
+            // "count": 2} was refused in turn (review F-S1).
             var name = entry.Monster ?? "Creature";
             var inName = entry.Count is null ? SimulationInput.CountInName(name) : null;
             var counted = inName is not { } c ? string.Empty
@@ -851,14 +977,27 @@ public sealed class SimulateTools
                       $"{{\"monster\": \"{close[0]}\", \"count\": {Number(c.Count)}}}. "
                     : $"The name carries a count: for {Number(c.Count)} of an SRD monster, give its name or ref alone with \"count\": {Number(c.Count)}. ";
 
+            // A block of custom_monsters whose name is near the entry's (a typo): the likelier fix, said last.
+            var plain = inName?.Name ?? name;
+            var near = customs.Select(b => b.Name).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!.Trim()).ToList() is { Count: > 0 } names
+                ? SimulationInput.Nearest(names, SimulationInput.Key(plain))
+                : null;
+
             // A close SRD name is most likely the creature meant: a CR 5 template beside it ran an invented "liches" for the
             // CR 21 Lich (review F-S1), so it is offered only when the SRD has nothing close.
             if (close.Count > 0)
             {
-                return counted + "If none of the close names is the creature (the SRD has only some of the Monster Manual), give it as a build with hp and ac instead of monster.";
+                return counted + "If none of the close names is the creature (the SRD has only some of the Monster Manual), give its stat block in custom_monsters and name it in monster.";
             }
 
-            var (json, cr) = SimulationInput.NotFoundBuild(inName?.Name ?? name, edition, entry.Level, entry.Hp, entry.Ac, inName?.Count ?? 1);
+            // The same for a block of this call whose name is near: a template beside it would run an invented creature
+            // next to the block (review BB1), so the entry to write is named instead.
+            if (near is not null)
+            {
+                return counted + $"Did you mean the custom_monsters block \"{Echo(near)}\"? Name it exactly, e.g. {{\"monster\": \"{SrdMonsterLookup.JsonText(near)}\"}}.";
+            }
+
+            var (json, cr) = SimulationInput.NotFoundCustomBlock(plain, edition, entry.Level, entry.Hp, entry.Ac);
             var own = (entry.Hp, entry.Ac) switch
             {
                 (null, null) => string.Empty,
@@ -866,10 +1005,206 @@ public sealed class SimulateTools
                 (null, _) => " with this entry's own ac",
                 _ => " with this entry's own hp and ac",
             };
-            return counted + "For a creature the SRD does not have (it has only some of the Monster Manual), give it as a build with hp and ac instead of monster. " +
-                   $"This entry runs as given, sized as a typical CR {Number(cr)} monster{own}" +
-                   $"; change hp, ac, to_hit and damage to the creature's own: {json}";
+            return counted + "For a creature the SRD does not have (it has only some of the Monster Manual), give its stat block in custom_monsters and keep this entry's monster name. " +
+                   $"This block runs as given, sized as a typical CR {Number(cr)} monster{own}" +
+                   $"; change ac, hp, to_hit and damage to the creature's own and add its other actions: \"custom_monsters\": [{json}]";
         });
+
+    private const string CustomBasedOnAdvice = "Or leave based_on out and give the block's own hp, ac and actions.";
+
+    /// <summary>"custom_monsters item 2 (Ash Revenant)": a block as the guard and the converter count it.</summary>
+    private static string CustomWhere(int index, CustomStatBlockSpec spec) =>
+        $"custom_monsters item {(index + 1).ToString(CultureInfo.InvariantCulture)}" +
+        (string.IsNullOrWhiteSpace(spec.Name) ? string.Empty : $" ({Echo(spec.Name.Trim())})");
+
+    // The slug a block's name has in its ref, custom/{hash}/{slug}.
+    private static string CustomSlug(string name)
+    {
+        var slug = System.Text.RegularExpressions.Regex.Replace(name.ToLowerInvariant(), "[^a-z0-9]+", "-", System.Text.RegularExpressions.RegexOptions.CultureInvariant).Trim('-');
+        return slug.Length == 0 ? "block" : slug;
+    }
+
+    private static bool SameBlockName(string? blockName, string typed) =>
+        !string.IsNullOrWhiteSpace(blockName) && string.Equals(blockName.Trim(), typed.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// <c>custom_monsters</c> as stat block specs (3.1, B1). Published untyped and checked by the argument guard against
+    /// <see cref="CustomStatBlockSpec"/>'s schema, then read here with the options the SDK would have bound it with; the
+    /// converter checks the values (<see cref="CustomStatBlocks.Build"/>).
+    /// </summary>
+    private static IReadOnlyList<CustomStatBlockSpec> CustomMonsters(object? customMonsters)
+    {
+        if (customMonsters is null || customMonsters is JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
+        {
+            return [];
+        }
+
+        const string Shape = "custom_monsters must be a list of stat blocks, e.g. [{\"name\": \"Ash Revenant\", \"ac\": 16, \"hp\": 150, " +
+                             "\"actions\": [{\"name\": \"Claw\", \"to_hit\": 8, \"damage\": \"2d8+5\", \"damage_type\": \"slashing\"}]}].";
+        if (customMonsters is not JsonElement { ValueKind: JsonValueKind.Array } element)
+        {
+            throw new DndInputException(Shape);
+        }
+
+        try
+        {
+            var specs = element.Deserialize<CustomStatBlockSpec?[]>(McpJson.Options) ?? [];
+            return specs.Any(spec => spec is null) ? throw new DndInputException(Shape) : [.. specs.OfType<CustomStatBlockSpec>()];
+        }
+        catch (JsonException ex)
+        {
+            throw new DndInputException($"custom_monsters could not be read at '{ex.Path}'; each stat block takes the fields the description lists. {Shape}", ex);
+        }
+    }
+
+    /// <summary>
+    /// The monster entries that name a custom block (3.1, B3), read as that block: by name (trimmed, case ignored), by a count
+    /// in the name ("3 Skirmishers", "Skirmisher x3") with the Read as line the SRD path prints, or by a
+    /// <c>custom/{h}/{slug}</c> ref copied from an earlier result. Matched entries skip SRD resolution
+    /// (<paramref name="customAt"/>: the block's index, -1 for a ref with no block, which is refused).
+    /// </summary>
+    private static CombatantSpec[] MatchCustom(
+        CombatantSpec[] entries, string list, IReadOnlyList<CustomStatBlockSpec> specs,
+        Dictionary<(string List, int Item), int> customAt, List<string> readAs, List<string> problems)
+    {
+        int Find(string name) => specs.Select((spec, i) => (spec, i)).Where(p => SameBlockName(p.spec.Name, name)).Select(p => p.i).DefaultIfEmpty(-1).First();
+        var result = entries;
+        for (var item = 0; item < entries.Length; item++)
+        {
+            if (entries[item] is not { Monster: { } monster, Build: null, Archetype: null, Character: null } entry)
+            {
+                continue;
+            }
+
+            var text = monster.Trim();
+            var where = Where(list, item, entry, withName: false);
+            int index;
+            var name = text;
+            int? count = null;
+            var oneAssumed = false;
+            var countFromName = false;
+            if (CustomStatBlocks.IsCustomRef(text))
+            {
+                var slug = text[(text.LastIndexOf('/') + 1)..];
+                index = specs.Select((spec, i) => (spec, i)).Where(p => !string.IsNullOrWhiteSpace(p.spec.Name) && CustomSlug(p.spec.Name) == slug)
+                    .Select(p => p.i).DefaultIfEmpty(-1).First();
+                if (index < 0)
+                {
+                    customAt[(list, item)] = -1;
+                    problems.Add($"{where} monster \"{Echo(text)}\" names a custom block from an earlier call; give its stat block again in custom_monsters and name it here.");
+                    continue;
+                }
+
+                readAs.Add($"{SimulationInput.ReadAsPrefix}{where} monster \"{Echo(text)}\" is the custom_monsters block \"{Echo(specs[index].Name!.Trim())}\".");
+            }
+            else if ((index = Find(text)) >= 0)
+            {
+                // The plain name: nothing to say.
+            }
+            else if (SimulationInput.CountInName(text) is { } inName &&
+                     SimulationInput.NameForms(inName.Name).Prepend(inName.Name).Select(Find).FirstOrDefault(i => i >= 0, -1) is var found and >= 0)
+            {
+                index = found;
+                count = inName.Count;
+                countFromName = true;
+            }
+            else if (SimulationInput.NameForms(text).Select(Find).FirstOrDefault(i => i >= 0, -1) is var plural and >= 0)
+            {
+                (index, count, oneAssumed) = (plural, entry.Count ?? 1, entry.Count is null);
+            }
+            else
+            {
+                continue;
+            }
+
+            var blockName = specs[index].Name!.Trim();
+            if (count is { } n)
+            {
+                if (CountRefusal(Where(list, item, entry), text, blockName, n, entry.Count, countFromName) is { } refusal)
+                {
+                    customAt[(list, item)] = -1;
+                    problems.Add(refusal);
+                    continue;
+                }
+
+                readAs.Add(
+                    $"{SimulationInput.ReadAsPrefix}{where} monster \"{Echo(text)}\" → monster \"{Echo(blockName)}\", count {Number(n)}" +
+                    $"{(oneAssumed ? $" ({SrdMonsterLookup.PluralReadAsOne})" : string.Empty)}.");
+            }
+
+            result = result == entries ? entries.ToArray() : result;
+            result[item] = entry with { Monster = blockName, Count = count ?? entry.Count };
+            customAt[(list, item)] = index;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The refusal for a count read out of a monster's name that the entry contradicts, or that is over the limit (null for
+    /// neither): the same for an SRD monster and a custom block.
+    /// </summary>
+    private static string? CountRefusal(string where, string monster, string name, int count, int? given, bool fromName)
+    {
+        if (!fromName)
+        {
+            return null;
+        }
+
+        if (given is { } g && g != count)
+        {
+            return $"{where}: monster \"{Echo(monster.Trim())}\" carries a count of {count.ToString(CultureInfo.InvariantCulture)}, but count is " +
+                   $"{g.ToString(CultureInfo.InvariantCulture)}; give the name alone and the count you mean, e.g. " +
+                   $"{{\"monster\": \"{EncounterResolver.Json(name)[1..^1]}\", \"count\": {count.ToString(CultureInfo.InvariantCulture)}}}.";
+        }
+
+        // The simulator's range is 1 to 20; its own refusal ("count is 30") would name a field the model never sent.
+        return count > SimulationLimits.MaxCount
+            ? $"{where}: monster \"{Echo(monster.Trim())}\" carries a count of {count.ToString(CultureInfo.InvariantCulture)} in its name; count is " +
+              $"1 to {SimulationLimits.MaxCount.ToString(CultureInfo.InvariantCulture)}, so split it into entries of {SimulationLimits.MaxCount.ToString(CultureInfo.InvariantCulture)} or fewer, e.g. " +
+              $"{{\"monster\": \"{EncounterResolver.Json(name)[1..^1]}\", \"count\": {SimulationLimits.MaxCount.ToString(CultureInfo.InvariantCulture)}}}."
+            : null;
+    }
+
+    /// <summary>
+    /// The custom blocks as stat blocks (3.1, B2): the converter's problems and the blocks no entry names are refused
+    /// together; its notes (the CR, the abilities) join the result's.
+    /// </summary>
+    private static IReadOnlyList<StatBlock> BuildCustom(
+        IReadOnlyList<CustomStatBlockSpec> specs, IReadOnlyDictionary<(string List, int Item), int> customAt,
+        IReadOnlyList<StatBlock?> bases, string fightEdition, List<string> notes, List<string> readAs)
+    {
+        var problems = new List<string>();
+        var used = customAt.Values.ToHashSet();
+        for (var i = 0; i < specs.Count; i++)
+        {
+            // A name an earlier block has is the converter's refusal ("both named"), not an unused block.
+            var repeated = specs.Take(i).Any(e => SameBlockName(e.Name, specs[i].Name ?? string.Empty));
+            if (!string.IsNullOrWhiteSpace(specs[i].Name) && !used.Contains(i) && !repeated)
+            {
+                problems.Add(
+                    $"{CustomWhere(i, specs[i])} is not used: name it in an entry, e.g. {{\"monster\": \"{SrdMonsterLookup.JsonText(specs[i].Name!.Trim())}\"}}" +
+                    (string.IsNullOrWhiteSpace(specs[i].BasedOn) && specs[i].Actions is not { Length: > 0 } ? "; " + CustomStatBlocks.ObjectClause("block") + "." : "."));
+            }
+        }
+
+        var buildNotes = new List<string>();
+        var buildReadAs = new List<string>();
+        var built = CustomStatBlocks.Build(specs, bases, fightEdition, problems, buildNotes, buildReadAs);
+        try
+        {
+            DslProblems.ThrowIfAny(problems, "simulation");
+        }
+        catch (DndInputException ex) when (buildReadAs.Count > 0)
+        {
+            // A repair made on the way to a refusal is still said (FX11): the problem may name the value it made.
+            throw new DndInputException(ex.Message + "\n\n" + string.Join("\n", buildReadAs), ex);
+        }
+
+        notes.AddRange(buildNotes);
+        readAs.AddRange(buildReadAs);
+        return built;
+    }
 
     /// <summary>
     /// A count written into a monster's name, "Ogre x3" or "3 ogres" (B·G1, G2), read as the plain name and that count
@@ -882,12 +1217,12 @@ public sealed class SimulateTools
     /// </summary>
     private async Task<CombatantSpec[]> CountsInNamesAsync(
         CombatantSpec[] entries, string list, Func<CombatantSpec, string> lookupEdition, Dictionary<(string List, int Item), (string Typed, int Count, bool OneAssumed)> counted,
-        List<string> problems, ProgressPump? progress, CancellationToken cancellationToken)
+        IReadOnlyDictionary<(string List, int Item), int> customAt, List<string> problems, ProgressPump? progress, CancellationToken cancellationToken)
     {
         var result = entries;
         for (var item = 0; item < entries.Length; item++)
         {
-            if (entries[item] is not { Monster: { } monster, Build: null, Archetype: null, Character: null } entry)
+            if (entries[item] is not { Monster: { } monster, Build: null, Archetype: null, Character: null } entry || customAt.ContainsKey((list, item)))
             {
                 continue;
             }
@@ -941,23 +1276,9 @@ public sealed class SimulateTools
             // "3 ogres" is read as the stat block's own name, "Ogre"; a name another edition uses is kept, for its own line.
             name = SameName(name, block.Name) ? block.Name : name;
 
-            if (inName is not null && entry.Count is { } given && given != count)
+            if (CountRefusal(where, monster, name, count, entry.Count, inName is not null) is { } refusal)
             {
-                problems.Add(
-                    $"{where}: monster \"{Echo(monster.Trim())}\" carries a count of {count.ToString(CultureInfo.InvariantCulture)}, but count is " +
-                    $"{given.ToString(CultureInfo.InvariantCulture)}; give the name alone and the count you mean, e.g. " +
-                    $"{{\"monster\": \"{EncounterResolver.Json(name)[1..^1]}\", \"count\": {count.ToString(CultureInfo.InvariantCulture)}}}.");
-                continue;
-            }
-
-            // The simulator's range is 1 to 20; its own refusal ("count is 30") would name a field the model never sent. A
-            // plural's count is the count field, which that refusal names rightly.
-            if (inName is not null && count > SimulationLimits.MaxCount)
-            {
-                problems.Add(
-                    $"{where}: monster \"{Echo(monster.Trim())}\" carries a count of {count.ToString(CultureInfo.InvariantCulture)} in its name; count is " +
-                    $"1 to {SimulationLimits.MaxCount.ToString(CultureInfo.InvariantCulture)}, so split it into entries of {SimulationLimits.MaxCount.ToString(CultureInfo.InvariantCulture)} or fewer, e.g. " +
-                    $"{{\"monster\": \"{EncounterResolver.Json(name)[1..^1]}\", \"count\": {SimulationLimits.MaxCount.ToString(CultureInfo.InvariantCulture)}}}.");
+                problems.Add(refusal);
                 continue;
             }
 
@@ -1063,6 +1384,14 @@ public sealed class SimulateTools
             // for a creature only the other edition has got the other block "as the entry's edition" (review R2.2).
             var why = isRef ? "as the ref says" : CallEdition(entry.Edition) == block.Edition ? "the entry's edition" : $"the {fightRules} SRD has none";
             return $"{SimulationInput.ReadAsPrefix}{where} {sent ?? $"monster \"{Echo(typed)}\""} → the {block.Edition} {block.Name} stat block ({why}){count}{(count.Length > 0 ? "," : string.Empty)} in this {fightRules} fight.";
+        }
+
+        // The fight's own edition, but not the entry's (leftover (d)): the entry asked for the other edition, which has no such
+        // creature, so the fight's block is used. Said here, so the lookup's note, worded for a fight of the entry's edition
+        // ("used in this 2024 fight" in a 2014 fight), is dropped.
+        if (!isRef && CallEdition(entry.Edition) is { } own && own != block.Edition)
+        {
+            return $"{SimulationInput.ReadAsPrefix}{where} {sent ?? $"monster \"{Echo(typed)}\""} (edition {own}) → the {block.Edition} {block.Name} stat block (the {own} SRD has none){count}, the fight's edition.";
         }
 
         if (!isRef && !SameName(typed, block.Name))

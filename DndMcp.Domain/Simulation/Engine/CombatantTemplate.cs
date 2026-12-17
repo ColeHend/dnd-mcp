@@ -75,7 +75,8 @@ internal sealed class CombatantTemplate
 
     public bool PackTactics { get; init; }
 
-    public bool Evasion { get; init; }
+    /// <summary>Settable so <c>CombatantCompiler.AttachMartial</c> can give an archetype Evasion after construction (Stage 2).</summary>
+    public bool Evasion { get; set; }
 
     public bool BloodFrenzy { get; init; }
 
@@ -128,6 +129,21 @@ internal sealed class CombatantTemplate
 
     public MultiattackPlan[] Multiattacks { get; init; } = [];
 
+    /// <summary>Stage 3: damage types (bits over <see cref="DamageTypes"/>) that heal it instead of harming it (<c>absorb_damage</c>).</summary>
+    public int AbsorbTypes { get; init; }
+
+    /// <summary>Stage 3: spells of this level or lower do not affect it (<c>spell_immunity</c>); −1 for none.</summary>
+    public int SpellImmuneUpTo { get; init; } = -1;
+
+    /// <summary>Stage 3: it succeeds on every save against a spell or magical effect, and spell attack rolls miss it.</summary>
+    public bool GreaterMagicResistance { get; init; }
+
+    /// <summary>Stage 3: its reactions of kind counter (Counterspell), compiled; empty for everything else.</summary>
+    public MonsterAction[] Counters { get; init; } = [];
+
+    /// <summary>Stage 3: some action has a charge rider (<see cref="MonsterOnHit.Charge"/>); <see cref="Creature.ChargeReady"/> starts from it.</summary>
+    public bool HasCharge { get; init; }
+
     /// <summary>
     /// The limited-use slots, indexed by <see cref="MonsterAction.UsageSlot"/>: one per recharge or per-day action, and one
     /// per SHARED recharge (a 2014 dragon's breath weapons, <see cref="UsageSpec.Pool"/> "recharge:…"), whose actions all
@@ -139,16 +155,28 @@ internal sealed class CombatantTemplate
     /// <summary>Per limited slot: its name in "resources used" (the action's, or the shared pool's).</summary>
     public string[] LimitedNames { get; init; } = [];
 
-    /// <summary>Spell-slot pools ("slot:3") and their sizes, indexed by <see cref="MonsterAction.PoolSlot"/>.</summary>
-    public string[] PoolNames { get; init; } = [];
+    /// <summary>
+    /// Spell-slot pools ("slot:3") and their sizes, indexed by <see cref="MonsterAction.PoolSlot"/>. Settable so
+    /// <c>CombatantCompiler.AttachSlots</c> can give an archetype caster its pools after construction (Stage 2).
+    /// </summary>
+    public string[] PoolNames { get; set; } = [];
 
-    public int[] PoolSizes { get; init; } = [];
+    public int[] PoolSizes { get; set; } = [];
 
     /// <summary>The build, for a DSL combatant.</summary>
     public PcBuild? Pc { get; init; }
 
     /// <summary>A build's temp_hp modifiers: gained at the start of the fight.</summary>
     public int TempHpAtStart { get; init; }
+
+    /// <summary>An archetype's martial traits (Stage 2), set by <c>CombatantCompiler.AttachMartial</c>; null for everything else.</summary>
+    public MartialTemplate? Martial { get; set; }
+
+    /// <summary>An archetype's buffs on allies (Stage 2), set by <c>CombatantCompiler.AttachAllies</c>; null for everything else.</summary>
+    public AllyTemplate? Allies { get; set; }
+
+    /// <summary>An archetype druid's Wild Shape (Stage 2), set by <c>CombatantCompiler.AttachForm</c>; null for everything else.</summary>
+    public FormTemplate? Form { get; set; }
 
     /// <summary>Expected damage per round against the other side (for the "threat" policy), set after compiling both sides.</summary>
     public double Threat { get; set; }
@@ -174,6 +202,15 @@ internal sealed class CombatantTemplate
 
     /// <summary>Takes turns but never acts (the harness's dummies).</summary>
     public bool Inert { get; init; }
+
+    /// <summary>
+    /// An anti-magic field's object (lane ANTI, A1.5): it has AC and HP and can be destroyed, but never acts, makes no
+    /// save, and is held outside the fight's creature array (<see cref="FieldPlan"/>), so no creature list sees it.
+    /// </summary>
+    public bool IsObject { get; init; }
+
+    /// <summary>An object immune to "spells": damage dealt while a spell resolves (<c>Fight.ResolvingSpell</c>) is 0.</summary>
+    public bool ImmuneToSpellDamage { get; init; }
 
     /// <summary>Starts the fight at 0 HP and dying (the death-save test's creature left alone).</summary>
     public bool StartsDown { get; set; }
@@ -360,6 +397,24 @@ internal sealed class MonsterAction
     /// <summary>An outright kill at or below this many hit points (<see cref="StatBlockAction.KillAtOrBelowHp"/>: Power Word Kill), or null.</summary>
     public int? KillAtOrBelowHp => Source.KillAtOrBelowHp;
 
+    /// <summary>Stage 3: Power Word Stun's threshold (<see cref="StatBlockAction.ConditionAtOrBelowHp"/>), or null.</summary>
+    public int? ConditionAtOrBelowHp { get; init; }
+
+    /// <summary>
+    /// Stage 3: the threshold a single-target action is aimed by: a creature at or below it is the one worth aiming at (an
+    /// outright kill's, else Power Word Stun's). Null for every other action.
+    /// </summary>
+    public int? AimAtOrBelowHp => KillAtOrBelowHp ?? ConditionAtOrBelowHp;
+
+    /// <summary>Stage 3: a counter action's 2024 save DC (<see cref="StatBlockAction.CounterDc"/>), or null.</summary>
+    public int? CounterDc { get; init; }
+
+    /// <summary>Stage 3: a counter action's 2014 check bonus (<see cref="StatBlockAction.CounterCheckBonus"/>), or null.</summary>
+    public int? CounterCheckBonus { get; init; }
+
+    /// <summary>Stage 3: needs the target grappled by the actor (<see cref="StatBlockAction.RequiresGrappledBy"/>).</summary>
+    public bool RequiresGrappledBy { get; init; }
+
     /// <summary>What the simulator can do with it: attack, save, auto_hit, heal or use_actions (parry is a reaction).</summary>
     public bool Usable => IsAttack || IsSave || IsAutoHit || IsHeal || IsUseActions;
 
@@ -392,6 +447,18 @@ internal sealed class MonsterOnHit
     /// <see cref="ActionEffect.KillAtOrBelowHp"/>); a target above it is not affected by the rider at all. Null otherwise.
     /// </summary>
     public int? KillAtOrBelowHp { get; init; }
+
+    /// <summary>Stage 3: applies on the creature's first turn only (<see cref="ActionEffect.Charge"/>).</summary>
+    public bool Charge { get; init; }
+
+    /// <summary>Stage 3: the action made after this rider lands (<see cref="ActionEffect.FollowUp"/>), or null.</summary>
+    public string? FollowUp { get; init; }
+
+    /// <summary>Stage 3: the attacker regains the damage taken (<see cref="ActionEffect.HealsSource"/>).</summary>
+    public bool HealsSource { get; init; }
+
+    /// <summary>Stage 3: the damage type a max_hp_reduction rider drains (<see cref="ActionEffect.DrainType"/>), or null.</summary>
+    public string? DrainType { get; init; }
 
     /// <summary>For a rider with <see cref="ActionEffect.ImmuneAfterSuccess"/>, its immunity number (<see cref="MonsterAction.ImmunityIndex"/>); −1 otherwise.</summary>
     public int ImmunityIndex { get; set; } = -1;
@@ -462,7 +529,11 @@ internal sealed class PcBuild
 
     public required int[] HealSlot { get; init; }
 
-    public required PcResource[] Resources { get; init; }
+    /// <summary>Settable so a Stage 2 Attach method can append a resource (Indomitable, Bardic Inspiration) after construction.</summary>
+    public required PcResource[] Resources { get; set; }
+
+    /// <summary>An archetype caster's slot plan (Stage 2), set by <c>CombatantCompiler.AttachSlots</c>; null for everything else.</summary>
+    public PcSlotPlan? Slots { get; set; }
 
     /// <summary>Per modifier number: whether it waits for its setup (a first-round cost) before it applies.</summary>
     public required bool[] Gated { get; init; }
@@ -479,6 +550,12 @@ internal sealed class PcBuild
 
     /// <summary>The bonus_action attacks, each count times.</summary>
     public required int[] BonusQueue { get; init; }
+
+    /// <summary>
+    /// A caster archetype's fallback weapon in an anti-magic field (lane ANTI, A1.6): its attack's index, in no other
+    /// queue, made with the Action only when the caster's spells are refused or worthless. Empty without a field.
+    /// </summary>
+    public int[] FallbackQueue { get; init; } = [];
 
     public required int[] SurgeExtras { get; init; }
 
@@ -514,6 +591,18 @@ internal sealed class PcAttack
 
     /// <summary>Spell attacks and weapons with the <c>magical</c> property overcome "nonmagical" resistance.</summary>
     public required bool Magical { get; init; }
+
+    /// <summary>
+    /// Stage 2 (ANTI A2.6): a magic weapon's bonus (an archetype's "+b" weapon), lost on to-hit and damage while a field
+    /// covers its wielder or its target; 0 for every other attack. Read only in a fight with fields.
+    /// </summary>
+    public int MagicItemBonus { get; set; }
+
+    /// <summary>
+    /// Stage 2 (ANTI A2.6): the attack counts as magical through a class feature (the 2014 monk's Ki-Empowered Strike), which
+    /// loses that quality only in a full field. Read only in a fight with fields.
+    /// </summary>
+    public bool MagicalByFeature { get; set; }
 
     public required bool Silvered { get; init; }
 

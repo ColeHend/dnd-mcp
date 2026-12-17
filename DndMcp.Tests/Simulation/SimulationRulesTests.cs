@@ -992,7 +992,9 @@ public sealed class SimulationRulesTests
         var brute = Brute([TestStatBlocks.Attack("Poke", 0, "1", "bludgeoning"), hold]);
         var fight = Scripted.Begin([Fighter], [SimKit.Monster(brute)]);
         var monster = fight.Named("Brute");
-        fight.StartConcentration(monster, "Bless", 0, deactivates: false);
+        // It still holds something (Q2: a monster concentrating on a spell that holds nothing may recast), so it casts no second one.
+        var token = fight.StartConcentration(monster, "Bless", 0, deactivates: false);
+        fight.AddCondition(monster, fight.Named("Fighter"), new ConditionTemplate { Condition = Cond.Frightened, Duration = DurationKind.Fight }, token);
         fight.TakeTurn(monster);
         Assert.False(fight.Named("Fighter").Has(Cond.Paralyzed));
     }

@@ -587,8 +587,8 @@ public sealed partial class SimulateToolTests : IClassFixture<McpServerHarness>
         // meant (a template beside "Lich" ran an invented CR 5 "liches"); the build route is still named. A name with no
         // close SRD name keeps its template (CallTool_NonSrdMonster_RefusalsTemplateRunsAsGiven).
         Assert.EndsWith("; if one is the monster you mean, pass its ref. If none of the close names is the creature (the SRD has only some of the Monster " +
-                        "Manual), give it as a build with hp and ac instead of monster.", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("This entry runs as given", text, StringComparison.Ordinal);
+                        "Manual), give its stat block in custom_monsters and name it in monster.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("runs as given", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -601,12 +601,12 @@ public sealed partial class SimulateToolTests : IClassFixture<McpServerHarness>
         Assert.StartsWith("party item 1 (Gobblin): no monster", lines[0], StringComparison.Ordinal);
         Assert.StartsWith("enemies item 1 (Orge): no monster", lines[1], StringComparison.Ordinal);
         Assert.StartsWith("enemies item 2 (2024/monster/no-such-thing): no 2024 monster has the slug \"no-such-thing\"", lines[2], StringComparison.Ordinal);
-        Assert.EndsWith("For a creature not in the SRD, give it as a build with hp and ac instead of monster.", lines[2], StringComparison.Ordinal);
+        Assert.EndsWith("For a creature not in the SRD, give its stat block in custom_monsters and name it in monster.", lines[2], StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("""{"monster": "2024/spell/fireball"}""",
-        "enemies item 1 (2024/spell/fireball): ref `2024/spell/fireball` is a spell, not a monster. Give a monster's ref (e.g. \"2024/monster/ogre\") or its name; a creature the SRD lacks is a build with hp and ac.")]
+        "enemies item 1 (2024/spell/fireball): ref `2024/spell/fireball` is a spell, not a monster. Give a monster's ref (e.g. \"2024/monster/ogre\") or its name; a creature the SRD lacks goes in custom_monsters.")]
     [InlineData("""{"monster": "  "}""",
         "enemies item 1: monster is empty; give an SRD monster's name or ref, e.g. {\"monster\": \"Ogre\", \"count\": 3}, or use build or archetype instead.")]
     public async Task CallTool_MonsterThatIsNotOne_IsRefusedWithWhatToGive(string enemy, string message)
@@ -985,6 +985,9 @@ public sealed class SimulateToolEncounterTests : IAsyncLifetime
         Assert.Contains("\n- Grunt 2 is left out: unconscious from a condition at 22/22 HP, which the tracker counts as defeated.", text, StringComparison.Ordinal);
         Assert.Contains("\n# Fight simulation: Raichu, Misty vs Grunt\n", text, StringComparison.Ordinal);
         var caveat = text[text.IndexOf("Rounds: mean", StringComparison.Ordinal)..];
+        caveat = caveat[(caveat.IndexOf('\n') + 1)..];
+        // The sensitivity line (Stage 2 item 2.8) sits between the rounds and the caveats.
+        Assert.StartsWith("With enemies on focus fire (the same fights): the party wins ", caveat, StringComparison.Ordinal);
         caveat = caveat[(caveat.IndexOf('\n') + 1)..];
         Assert.StartsWith("Caveat: Lt. Surge and Grunt 2 (unconscious above 0 HP) are left out; these odds assume they never wake.\n", caveat, StringComparison.Ordinal);
     }

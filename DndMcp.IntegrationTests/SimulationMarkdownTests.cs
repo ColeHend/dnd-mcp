@@ -52,6 +52,23 @@ public sealed class SimulationMarkdownTests
     }
 
     [Fact]
+    public void Format_RunNotes_FollowTheReadAsLines_AndOtherNotesGiveWayToThem()
+    {
+        // Stage 2 item R3.2: the solo note is about how to read the result, so it is never cut either; it follows how the
+        // call was read and comes before the lookup's notes.
+        const string solo = "One monster against a level 3-8 party: this fight is easier than its XP label (the party's turns outnumber the monster's).";
+        var readAs = new List<string> { "Read as: surprise '\"none\"' had extra quotes; read it as none." };
+        var notes = Enumerable.Range(1, SimulationMarkdown.MaxNotes).Select(i => $"Lookup note {i}.").ToList();
+
+        var text = SimulationMarkdown.Format(Report(5, 10) with { InputNotes = readAs, RunNotes = [solo] }, seedGiven: true, notes: notes);
+
+        var expected = "### Notes\n\n- " + readAs[0] + "\n- " + solo + "\n" +
+                       string.Join("\n", notes.Take(SimulationMarkdown.MaxNotes - 2).Select(n => "- " + n)) + "\n- … and 2 more notes.\n";
+        Assert.Contains(expected, text, StringComparison.Ordinal);
+        Assert.Contains("### Notes\n\n- " + solo + "\n\n", SimulationMarkdown.Format(Report(5, 10) with { RunNotes = [solo] }, seedGiven: true, notes: []), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Format_MoreReadAsLinesThanTheNotesCap_ShowsEveryOne()
     {
         var readAs = Enumerable.Range(1, SimulationMarkdown.MaxNotes + 2).Select(i => $"Read as: line {i}.").ToList();
@@ -147,9 +164,10 @@ public sealed class SimulationMarkdownTests
         var text = SimulationMarkdown.Format(report, seedGiven: true, notes: []);
 
         Assert.Contains("dies 0.1% (0.02–0.56%) · left dying 99% (98.17–99.46%).\n", text, StringComparison.Ordinal);
-        Assert.Contains("*Left dying: at 0 HP and not stable when the fight stopped (once a side has nobody above 0 HP); their death saves are " +
-                        "not rolled.*\n", text, StringComparison.Ordinal);
+        Assert.Contains("*Left dying: at 0 HP and not stable when the fight stopped; their death saves are not rolled.*\n", text, StringComparison.Ordinal);
         Assert.Contains("| Dead at end | Dying at end |", text, StringComparison.Ordinal);
+        // The note defines "Dying at end" for the table too, so the table's own note does not repeat it (plan D13).
+        Assert.DoesNotContain("Dying at end: ", text, StringComparison.Ordinal);
         var row = text.Split('\n').Single(l => l.StartsWith("| Fighter | party |", StringComparison.Ordinal));
         Assert.Contains("| 0.1% | 99% |", row, StringComparison.Ordinal);
         var ogre = text.Split('\n').Single(l => l.StartsWith("| Ogre | enemy |", StringComparison.Ordinal));
@@ -228,6 +246,31 @@ public sealed class SimulationMarkdownTests
         Assert.DoesNotContain("the rest die", troll, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Stage 3 BB9: <c>rules_get</c> refuses a <c>custom/...</c> ref, so the leaves-out header drops its pointer to
+    /// <c>rules_get format "combatant"</c> when every block it lists is a custom one, and keeps it when any is an SRD monster.
+    /// </summary>
+    [Fact]
+    public void Format_LeavesOutHeader_DropsTheRulesGetPointerOnlyWhenEveryListedBlockIsCustom()
+    {
+        static StatBlockWarnings Block(string name, string reference) =>
+            new(name, reference, "enemies", [new NormalizationWarning("not_modelled", "Action", "Warning.")]);
+
+        var custom = SimulationMarkdown.Format(Report(5, 10) with { Warnings = [Block("Stone Bearer", "custom/aaaa1111")] }, seedGiven: true, notes: []);
+        var mixed = SimulationMarkdown.Format(Report(5, 10) with { Warnings = [Block("Stone Bearer", "custom/aaaa1111"), Block("Ogre", "2024/monster/ogre")] }, seedGiven: true, notes: []);
+
+        Assert.Contains("### What the simulation leaves out\n\nPer stat block:\n", custom, StringComparison.Ordinal);
+        Assert.DoesNotContain("rules_get", custom, StringComparison.Ordinal);
+        Assert.Contains("Per stat block (rules_get format \"combatant\" shows one whole):\n", mixed, StringComparison.Ordinal);
+
+        // CA3: an SRD block that only reaches the "Also warned" line still keeps the pointer.
+        var many = Enumerable.Range(1, SimulationMarkdown.MaxWarningBlocks).Select(i => Block($"Custom {i}", $"custom/aaaa1111/c{i}"))
+            .Append(Block("Ogre", "2024/monster/ogre")).ToList();
+        var late = SimulationMarkdown.Format(Report(5, 10) with { Warnings = many }, seedGiven: true, notes: []);
+        Assert.Contains("Per stat block (rules_get format \"combatant\" shows one whole):\n", late, StringComparison.Ordinal);
+        Assert.Contains("Also warned: Ogre (1).", late, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Format_ManyWarnings_ShowsTheFirstPerStatBlockAndNamesTheRest()
     {
@@ -297,11 +340,10 @@ public sealed class SimulationMarkdownTests
     {
         // A party member who bleeds out after a monster dropped it dies with no killer: the table shows far fewer kills
         // than deaths (16.73% of fights with a party member dead beside 0.04 kills a fight), and the note must say why.
-        // A kill that deals no damage still counts: Power Word Kill, a Slaying Bow's failed save, a sixth level of exhaustion.
+        // Shortened for plan D13 (a typical result under 8,000 characters): what kills count is the column's name.
         var text = SimulationMarkdown.Format(Report(5, 10), seedGiven: true, notes: []);
 
-        Assert.Contains("Kills: the other side's deaths it caused (by damage, an outright kill such as Power Word Kill, or a sixth " +
-                        "level of exhaustion); a death from failed death saves (or regeneration stopped at 0 HP) is credited to no " +
+        Assert.Contains("Dying at end: at 0 HP and not stable. Kills: a death from failed death saves or stopped regeneration counts for no " +
                         "one.\n\n| Combatant |", text, StringComparison.Ordinal);
     }
 
@@ -364,6 +406,155 @@ public sealed class SimulationMarkdownTests
     };
 
     /// <summary>A small, valid report: one party entry and one enemy entry, the given wins, no optional sections.</summary>
+    private static SensitivityReport Pass(string policy, long wins, long fights) => new()
+    {
+        EnemyPolicy = policy,
+        Fights = (int)fights,
+        PartyWins = SimulationStatistics.Wilson(wins, fights),
+        PartyDefeated = SimulationStatistics.Wilson(fights - wins, fights),
+        Draw = SimulationStatistics.Wilson(0, fights),
+    };
+
+    [Fact]
+    public void Format_Sensitivity_SitsUnderTheRoundsAndAboveTheCaveats()
+    {
+        // Stage 2 item 2.8 (D6): 12 Goblin Warriors against a level 3 party win 48% with the enemies spread and 18% on focus
+        // fire. The same fights on the other policy go right under the rounds, before the caveats, so the win, death and
+        // defeat lines above keep their place.
+        var report = Report(4_806, 10_000) with { Sensitivity = Pass("focus_fire", 1_831, 10_000), Caveats = ["Caveat: one."] };
+
+        Assert.Contains(
+            "90th percentile 4.\nWith enemies on focus fire (the same fights): the party wins 18.31% (95% CI 17.56–19.08%).\nCaveat: one.\n\n*2024 rules",
+            SimulationMarkdown.Format(report, seedGiven: true, notes: []), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_SensitivityAfterAFocusFireRun_SaysTheEnemiesSpreadTheirAttacks()
+    {
+        var report = Report(5, 10) with { Sensitivity = Pass("spread", 8, 10) };
+
+        Assert.Contains("90th percentile 4.\nWith enemies spreading their attacks (the same fights): the party wins 80% (95% CI 49.02–94.33%).\n\n*2024",
+            SimulationMarkdown.Format(report, seedGiven: true, notes: []), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(50_001)]
+    [InlineData(50_000)]
+    public void Format_SensitivitySkipped_IsAlwaysSaid(int fights)
+    {
+        // Lane POLISH P12 (check RE1): the pass is skipped only when the run used more than half the work budget, and a
+        // skip is always said with what leaves room for it. The formatter used to re-count the run's work from the report
+        // (here 50,000 fights of two combatants to round cap 100, exactly half the 20 million budget) and stayed silent at
+        // or under half, which missed a resumed fight's placeholder creatures, so a real skip there went unsaid.
+        var none = SimulationStatistics.Wilson(0, 0);
+        var report = Report(fights / 2, fights) with
+        {
+            RoundCap = 100,
+            Sensitivity = new SensitivityReport { EnemyPolicy = "focus_fire", Skipped = true, PartyWins = none, PartyDefeated = none, Draw = none },
+        };
+
+        var text = SimulationMarkdown.Format(report, seedGiven: true, notes: []);
+
+        Assert.Contains(
+            "90th percentile 4.\nSensitivity (enemies on focus fire) skipped: it would exceed the work limit; fewer fights or a lower round_cap leave room.\n",
+            text, StringComparison.Ordinal);
+        Assert.DoesNotContain("With enemies", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_SpellPools_PrintAsOneItemPerCreature()
+    {
+        // Stage 2 item R2.5: a caster's slot levels as one item each filled the line's six items and pushed its other
+        // resources out. Slots and a warlock's Mystic Arcanum print as one item, where the first pool was.
+        var report = Report(5, 10);
+        var wizard = report.Combatants[0] with
+        {
+            Name = "Wizard",
+            Resources =
+            [
+                new ResourceUsage("Arcane Recovery", 1, 0),
+                new ResourceUsage("spell slots (slot:1)", 4, 1.2),
+                new ResourceUsage("spell slots (slot:2)", 3, 0.8),
+                new ResourceUsage("spell slots (slot:3)", 3, 2),
+                new ResourceUsage("Shield", 0, 0.5),
+            ],
+        };
+        var warlock = report.Combatants[0] with
+        {
+            Name = "Warlock",
+            Resources =
+            [
+                new ResourceUsage("spell slots (slot:5)", 3, 2),
+                new ResourceUsage("Mystic Arcanum (arcanum:6)", 1, 1),
+                new ResourceUsage("Mystic Arcanum (arcanum:7)", 1, 0.25),
+            ],
+        };
+        var nine = report.Combatants[0] with
+        {
+            Name = "Archmage",
+            Resources = [.. Enumerable.Range(1, 9).Select(l => new ResourceUsage($"spell slots (slot:{l})", 1, 0)), .. Enumerable.Range(1, 6).Select(i => new ResourceUsage($"Use {i}", 1, 0))],
+        };
+
+        var text = SimulationMarkdown.Format(report with { Combatants = [wizard, warlock, nine, report.Combatants[1]] }, seedGiven: true, notes: []);
+
+        Assert.Contains("\n- **Wizard**: Arcane Recovery 0.00 of 1 · spell slots used 1st 1.20 of 4, 2nd 0.80 of 3, 3rd 2.00 of 3 · Shield 0.50\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n- **Warlock**: spell slots used 5th 2.00 of 3; Mystic Arcanum 6th 1.00 of 1, 7th 0.25 of 1\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n- **Archmage**: spell slots used 1st 0.00 of 1, 2nd 0.00 of 1, 3rd 0.00 of 1, 4th 0.00 of 1, 5th 0.00 of 1, 6th 0.00 of 1, " +
+                        "7th 0.00 of 1, 8th 0.00 of 1, 9th 0.00 of 1 · Use 1 0.00 of 1 · Use 2 0.00 of 1 · Use 3 0.00 of 1 · Use 4 0.00 of 1 · Use 5 0.00 of 1 · and 1 more\n",
+            text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_IdleAssumptions_AreLeftOutOfTheText()
+    {
+        // Plan D13: a general assumption that says nothing about this fight (no lair line without a legendary creature, and
+        // so on) is left out of the text; the report keeps it, so its JSON and the goldens do not change.
+        var report = Report(5, 10) with { Assumptions = ["First.", "Idle.", "Last."], IdleAssumptions = ["Idle."] };
+
+        var text = SimulationMarkdown.Format(report, seedGiven: true, notes: []);
+
+        Assert.Contains("### Assumptions\n\n- First.\n- Last.\n\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Idle.", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_AnIdlePolicyRow_IsLeftOutOfTheTextAndAnotherRowStays()
+    {
+        // Stage 3 S6: a legendary_resistance row says nothing when no creature has Legendary Resistance; the JSON keeps it.
+        var policies = new List<PolicyEcho>
+        {
+            new("party", "focus_fire", "the reachable enemy with the lowest current HP"),
+            new("legendary_resistance", "conditions", "a creature with Legendary Resistance uses it against conditions"),
+        };
+
+        var idle = SimulationMarkdown.Format(Report(5, 10) with { Policies = policies, IdlePolicies = ["legendary_resistance"] }, seedGiven: true, notes: []);
+        var used = SimulationMarkdown.Format(Report(5, 10) with { Policies = policies }, seedGiven: true, notes: []);
+
+        Assert.DoesNotContain("- legendary_resistance ", idle, StringComparison.Ordinal);
+        Assert.Contains("- party focus_fire: ", idle, StringComparison.Ordinal);
+        Assert.Contains("- legendary_resistance conditions: ", used, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_AnAssumptionWithAShortForm_PrintsTheShortFormInItsPlace()
+    {
+        // Stage 3 S6: the monster behaviour line without its sentence about conditions, when no monster imposes one.
+        const string shorter = "Monsters choose by expected damage (greedy).";
+        const string whole = shorter + " A condition an action imposes adds its worth times its chance to land.";
+        var report = Report(5, 10) with
+        {
+            Assumptions = ["No grid.", whole],
+            ShortAssumptions = new Dictionary<string, string> { [whole] = shorter },
+        };
+
+        var text = SimulationMarkdown.Format(report, seedGiven: true, notes: []);
+        var plain = SimulationMarkdown.Format(report with { ShortAssumptions = new Dictionary<string, string>() }, seedGiven: true, notes: []);
+
+        Assert.Contains("- " + shorter + "\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("A condition an action imposes", text, StringComparison.Ordinal);
+        Assert.Contains("A condition an action imposes", plain, StringComparison.Ordinal);
+    }
+
     private static SimulationReport Report(long wins, long fights, ulong seed = 42)
     {
         var zero = new MeanEstimate(0, 0, 0, 0, fights);

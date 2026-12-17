@@ -12,14 +12,19 @@ namespace DndMcp.Tests.Simulation.Archetypes;
 /// saves step up at some levels while a class gains nothing, so small dips are real), and growing from level 1 to 20.
 ///
 /// <para>
-/// "At will" leaves out Action save effects that spend a resource (Fireball, Lightning Bolt, Shatter): they are the
-/// casters' nova, pinned separately. Features that cost nothing per round stay in both (Action Surge and smites in round
-/// 1, Spirit Guardians, Call Lightning, Hunter's Mark and Hex after their round-1 Bonus Action).
+/// "At will" leaves out Action save effects that spend a resource. Features that cost nothing per round stay in (Action
+/// Surge and smites in round 1, Spirit Guardians, Call Lightning, Hunter's Mark and Hex after their round-1 Bonus Action).
+/// Slot spells are outside the closed form (Stage 2, WIRE: the slot plan casts them, and the definition no longer carries
+/// Fireball, Lightning Bolt or Shatter); the caster nova pins went with them, and the balance_simulate battery covers them.
 /// </para>
 /// <para>
 /// Checked by hand: 2014 fighter at 1 = 0.65 × (2 × 25/6 + 3) + 0.05 × 2 × 25/6 = 7.78333; 2014 rogue at 1 = 4.4 + 2.45 +
-/// Sneak Attack 3.3075 = 10.1575; 2014 cleric at 1 = 0.6 × 4.5 = 2.7 (DC 13 vs +0); the wizard's level 5 nova is the
-/// Phase 4 Fireball golden (89.2); the warlock is the published warlock baseline at every level.
+/// Sneak Attack 3.3075 = 10.1575; 2014 cleric at 1 = 0.6 × 4.5 = 2.7 (DC 13 vs +0); the warlock is the published warlock baseline at every level.
+/// </para>
+/// <para>
+/// The barbarian's Reckless Attack (from 2) is a rate-1 advantage source on the greataxe, so the closed form gives every
+/// attack Advantage (Stage 2, MARTIAL M1): 2024 at 5 = 2 × (0.78 × 12.5 + 0.0975 × 19) = 23.205 (+7 vs AC 15). The
+/// simulator decides each turn whether Reckless Attack pays, and adds 2024 Brutal Strike, which this closed form leaves out.
 /// </para>
 /// </summary>
 public sealed class ArchetypeDprCurveTests
@@ -32,8 +37,8 @@ public sealed class ArchetypeDprCurveTests
     // archetype, edition, round-1 DPR at levels 1, 5, 11, 17, 20
     [InlineData("fighter", "2014", 7.783333333, 33.733333333, 62.7, 62.7, 83.6)]
     [InlineData("fighter", "2024", 8.6, 38.4, 70.2, 70.2, 93.6)]
-    [InlineData("barbarian", "2014", 7.8, 16.9, 23.0, 25.7, 32.2)]
-    [InlineData("barbarian", "2024", 7.8, 16.9, 22.35, 23.75, 30.25)]
+    [InlineData("barbarian", "2014", 7.8, 23.205, 30.745, 35.1, 40.59)]
+    [InlineData("barbarian", "2024", 7.8, 23.205, 29.4775, 31.2975, 36.7875)]
     [InlineData("paladin", "2014", 5.1, 26.7, 38.2, 38.2, 38.2)]
     [InlineData("paladin", "2024", 5.1, 22.605, 33.475, 33.475, 33.475)]
     [InlineData("ranger", "2014", 5.1, 18.8, 23.2, 23.2, 23.2)]
@@ -63,22 +68,6 @@ public sealed class ArchetypeDprCurveTests
             var actual = BestRound1(ArchetypeCatalog.Build(name, PinnedLevels[i], edition), includeLimited: false);
             Assert.True(Math.Abs(expected[i] - actual) <= Exact, $"{name} {edition} level {PinnedLevels[i]}: expected {expected[i]}, got {actual}.");
         }
-    }
-
-    [Theory]
-    // The casters' round-1 nova with the limited area spell (against the CR = level row's creatures, all targets summed).
-    // archetype, edition, level, nova
-    [InlineData("wizard", "2014", 5, 89.2)]       // Fireball DC 15 vs +2: 4 × (0.6 × 28 + 0.4 × 13.75)
-    [InlineData("wizard", "2024", 20, 80.65)]
-    [InlineData("sorcerer", "2024", 5, 92.05)]    // Innate Sorcery: DC 16
-    [InlineData("bard", "2014", 3, 20.7)]         // Shatter 3d8 on 2 creatures, the 2014 bard's best round
-    [InlineData("bard", "2024", 5, 21.4)]
-    public void NovaRound1_WithTheAreaSpell_IsPinned(string name, string edition, int level, double nova)
-    {
-        var member = ArchetypeCatalog.Build(name, level, edition);
-
-        Assert.Equal(nova, BestRound1(member, includeLimited: true), Exact);
-        Assert.True(BestRound1(member, includeLimited: true) > BestRound1(member, includeLimited: false));
     }
 
     [Theory]

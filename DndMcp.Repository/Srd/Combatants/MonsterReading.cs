@@ -60,6 +60,7 @@ internal sealed partial class MonsterReading
         ReadActionList(_m.Reactions, StatBlockValues.ActionSlots.Reaction, _reactions);
         ResolvePlaceholders(_actions);
         ResolvePlaceholders(_bonusActions);
+        ApplyCharges();
         ReadMultiattacks();
         var legendary = ReadLegendary();
         var (lr, lrLair) = LegendaryResistance();
@@ -291,6 +292,111 @@ internal sealed partial class MonsterReading
                 return UsageSpec.AtWill;
         }
     }
+
+    /// <summary>
+    /// The one warning a charge keeps: the simulator has no grid, so the rider applies on the monster's first turn only
+    /// (<c>Creature.ChargeReady</c>), as if it came from out of reach. 93 characters; it matches no gap regex.
+    /// </summary>
+    internal const string ChargeWarning = "Applied on its first turn only (a charge from out of reach); later charges are not simulated.";
+
+    /// <summary>
+    /// 2014 Charge, Pounce and Trampling Charge: "If the boar moves at least 20 ft. straight toward a target and then hits
+    /// it with a tusk attack on the same turn, the target takes an extra 3 (1d6) slashing damage. If the target is a
+    /// creature, it must succeed on a DC 11 Strength saving throw or be knocked prone." The trait names the attack; the
+    /// riders go on that action's hit as <see cref="ActionEffect.Charge"/> riders, and a pounce's bonus attack against a
+    /// prone target is the prone rider's <see cref="ActionEffect.FollowUp"/>. Both lists exist by now, which is why this
+    /// runs after the actions are read (2014 5e-SRD-Monsters.json "boar", "lion", "mammoth", "centaur").
+    /// </summary>
+    private void ApplyCharges()
+    {
+        for (var t = 0; t < _traits.Count; t++)
+        {
+            var trait = _traits[t];
+            if (trait.Kind != StatBlockValues.TraitKinds.Charge)
+            {
+                continue;
+            }
+
+            var where = $"trait {TraitCatalogue.CatalogueName(trait.Name)}";
+            var text = trait.Text;
+            var named = ChargeTrait().Match(text);
+            var index = named.Success ? AttackIndex(named.Groups["atk"].Value) : -1;
+            if (index < 0)
+            {
+                _log.NotModelled(where, $"Not simulated: {FirstSentence(text)}");
+                _traits[t] = trait with { Kind = StatBlockValues.TraitKinds.NotModelled };
+                continue;
+            }
+
+            var attack = _actions[index];
+            var riders = new List<ActionEffect>();
+            var mention = ProseText.DamageMentions(text).FirstOrDefault();
+            if (mention is not null)
+            {
+                var type = mention.Type ?? attack.Damage.FirstOrDefault(d => d.DamageType is not null)?.DamageType;
+                riders.Add(new ActionEffect { Kind = StatBlockValues.EffectKinds.Damage, Damage = [new DamageRoll(mention.Dice, type)], Charge = true });
+            }
+
+            var follow = FollowUpAttack().Match(text);
+            var followIndex = follow.Success ? AttackIndex(follow.Groups["atk"].Success ? follow.Groups["atk"].Value : follow.Groups["with"].Value) : -1;
+            var followName = followIndex >= 0 ? _actions[followIndex].Name : null;
+            if (KnockedProne().IsMatch(text))
+            {
+                var prone = new ConditionEffect { Condition = StatBlockValues.Conditions.Prone, Duration = StatBlockValues.Durations.UntilStands };
+                var save = ProseText.ReadSave(text);
+                riders.Add(save is null
+                    ? new ActionEffect { Kind = StatBlockValues.EffectKinds.Condition, Condition = prone, Charge = true, FollowUp = followName }
+                    : new ActionEffect
+                    {
+                        Kind = StatBlockValues.EffectKinds.Save,
+                        Save = new SaveSpec(save.Ability, save.Dc, StatBlockValues.OnSuccess.None),
+                        Condition = prone,
+                        Charge = true,
+                        FollowUp = followName,
+                    });
+            }
+
+            if (riders.Count == 0)
+            {
+                _log.NotModelled(where, $"Not simulated: {FirstSentence(text)}");
+                _traits[t] = trait with { Kind = StatBlockValues.TraitKinds.NotModelled };
+                continue;
+            }
+
+            _actions[index] = attack with { OnHit = attack.OnHit.Concat(riders).ToList() };
+            _log.Approximated(where, ChargeWarning);
+        }
+    }
+
+    /// <summary>The index in the action list of the attack a trait names ("tusk", "claw", "hooves"), or -1.</summary>
+    private int AttackIndex(string noun)
+    {
+        var word = noun.Trim().ToLowerInvariant();
+        for (var i = 0; i < _actions.Count; i++)
+        {
+            if (_actions[i].Kind != StatBlockValues.ActionKinds.Attack)
+            {
+                continue;
+            }
+
+            var name = ProseText.StripParentheticals(_actions[i].Name).Trim().ToLowerInvariant();
+            if (name == word || name + "s" == word || name == word + "s")
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    [GeneratedRegex(@"straight toward (?:a target|a creature) and then hits (?:it|that target)? ?with (?:an? |its |the )?(?<atk>[a-z]+?)(?: attack)? on the same turn", RegexOptions.IgnoreCase)]
+    private static partial Regex ChargeTrait();
+
+    [GeneratedRegex(@"can make (?:one|another) (?:(?<atk>[a-z]+) attack|attack with (?:its|a|the) (?<with>[a-z]+))", RegexOptions.IgnoreCase)]
+    private static partial Regex FollowUpAttack();
+
+    [GeneratedRegex(@"knocked prone", RegexOptions.IgnoreCase)]
+    private static partial Regex KnockedProne();
 
     [GeneratedRegex(@"(?<n>\d+)\s*ft")]
     private static partial Regex Feet();

@@ -30,3 +30,14 @@ reduction). Power Word Kill is exact: `kill_at_or_below_hp` 100 kills a target w
 and one with more takes the 12d12 Psychic damage.
 Cast levels come from the monster data (a 2024 stat block lists the level it casts at); upcasting adds the `upcast`
 dice or `upcast_targets` per level above the spell's own.
+
+## Monster control spells and Counterspell (Stage 3)
+
+Command, Fear, Charm Person, Dominate Person, Dominate Monster, 2024 Sleep, Power Word Stun and Counterspell, so the stat blocks
+that cast them simulate the cast. New fields: `save_advantage` (Charm Person and Dominate: "Advantage on the save if you or
+your allies are fighting it"; it applies to the first save only), `condition_at_or_below_hp` (Power Word Stun: "If the target
+has 150 hit points or fewer, it is stunned"), and on a condition `ends_on_damage` (Charm Person; Sleep), `loses_turns` (the
+holder skips its turns without being Incapacitated: Command, Fear, Dominate) and `save_on_damage` (Dominate: a new save each
+time it takes damage). `kind` `counter` is Counterspell, which the engine resolves from the caster's own numbers. The
+approximations say what is simplified: Command is Grovel, Fear does not make the creature flee, a dominated creature is not
+turned against its allies, Sleep's second save is not simulated.

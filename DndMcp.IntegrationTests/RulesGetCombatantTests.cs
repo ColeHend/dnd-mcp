@@ -296,4 +296,46 @@ public sealed class RulesGetCombatantTests : IClassFixture<McpServerHarness>
         Assert.Contains("***Greatclub.*** Melee Attack Roll", concise, StringComparison.Ordinal);
         Assert.DoesNotContain("***Greatclub.***", combatant, StringComparison.Ordinal);
     }
+
+    [Theory]
+    // Stage 3, lane FEAT-N: one spot check per item and edition, through the host.
+    [InlineData("2014", "iron-golem", "- **Fire Absorption** (absorb damage): Fire damage heals it instead of harming it.")]
+    [InlineData("2014", "boar", "on a charge (first turn only): plus 1d6 slashing (avg 3.5); on a charge (first turn only): on a hit, Str save DC 11: prone (until it stands up) on a failure.")]
+    [InlineData("2014", "lion", "- **Claw** — melee attack +5: 1d6+3 slashing (avg 6.5) per hit; on a charge (first turn only): on a hit, Str save DC 13: prone (until it stands up) on a failure.")]
+    [InlineData("2024", "rhinoceros", "on a charge (first turn only): on a hit the target is prone (until it stands up) (Large or smaller).")]
+    [InlineData("2014", "wight", "its hit point maximum drops by the damage taken unless it succeeds on a DC 13 Con save.")]
+    [InlineData("2014", "vampire-spawn", "its hit point maximum drops by the necrotic damage taken; the attacker regains as many HP.")]
+    [InlineData("2014", "rakshasa", "- **Limited Magic Immunity** (spell immunity): Spells of level 6 or lower do not affect it.")]
+    [InlineData("2024", "rakshasa", "- **Greater Magic Resistance** (greater magic resistance): It succeeds on every save against a spell or magical effect, and spell attack rolls miss it.")]
+    [InlineData("2014", "young-brass-dragon", "- Sleep Breath (approximated): Waking it with an ally's action is not simulated; damage wakes it.")]
+    [InlineData("2024", "iron-golem", "- **Fire Absorption** (absorb damage): Fire damage heals it instead of harming it.")]
+    [InlineData("2024", "nalfeshnee", "- bonus action Horror Nimbus (approximated): Ending it by losing line of sight is not simulated; damage ends it.")]
+    [InlineData("2024", "clay-golem", "its hit point maximum drops by the acid damage taken.")]
+    [InlineData("2024", "giant-octopus", "- Reaction Ink Cloud: no effect in a simulated fight (obscuring water; there is no light or vision model).")]
+    [InlineData("2014", "shrieker", "- Reaction Shriek: no effect in a simulated fight (an alarm sound).")]
+    // FEAT-PIN P1: a save action's on-hit drain (Q1) is printed too, where the save is the action's own.
+    [InlineData("2024", "wight", "on a failure, none on a success; its hit point maximum drops by the damage taken.")]
+    [InlineData("2024", "vampire-vampire", "its hit point maximum drops by the necrotic damage taken; the attacker regains as many HP")]
+    [InlineData("2024", "succubus", "its hit point maximum drops by the damage taken")]
+    [InlineData("2014", "succubus-incubus", "its hit point maximum drops by the damage taken")]
+    public async Task CombatantFormat_Stage3Features_ShowWhatTheNormalizerNowReads(string edition, string slug, string line)
+    {
+        var text = await Combatant($$"""{"ref": "{{edition}}/monster/{{slug}}", "format": "combatant"}""");
+
+        Assert.Contains(line, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task BalanceDpr_Rakshasa2014Target_StillPrintsMagicResistance()
+    {
+        // Stage 3 FEAT-N N2: the 2014 rakshasa's Limited Magic Immunity now emits spell_immunity AND magic_resistance, so
+        // balance_dpr's target line keeps "Magic Resistance" (2014 5e-SRD-Monsters.json "rakshasa").
+        var result = await _server.CallToolJsonAsync("balance_dpr", """
+            {"build": {"name": "Fighter", "edition": "2014", "level": 5, "abilities": {"str": 18},
+              "attacks": [{"name": "Longsword", "count": 2, "damage": "1d8", "damage_type": "slashing", "properties": ["melee"]}]},
+             "target": {"monster": "2014/monster/rakshasa"}}
+            """);
+
+        Assert.Contains("Magic Resistance (Advantage on saves against magical effects)", _server.SuccessText(result), StringComparison.Ordinal);
+    }
 }

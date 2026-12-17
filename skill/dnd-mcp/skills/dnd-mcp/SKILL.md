@@ -19,7 +19,7 @@ The `dnd` server holds the user's real game state (`campaigns.db`) and does the 
 budgets, exact damage per round and Monte Carlo fights. This skill is how to use it well. It does not repeat what each
 tool is for (the server's handshake already says that); it covers order, habits and traps.
 
-Written for dnd-mcp 0.7.1 (skill revision 2026-12-13h). If a tool or action differs from this file, trust the tool's own
+Written for dnd-mcp 0.8.0 (skill revision 2026-12-16b). If a tool or action differs from this file, trust the tool's own
 description.
 
 ## Before the first call
@@ -106,7 +106,11 @@ description.
 | "how hard is this fight" | `encounter_difficulty` (`party: "campaign"` takes the levels from the sheets) |
 | "simulate my party", "use my character sheets" | Members with a sheet in the server go in as `character` entries (`"character:torch"`): `campaign_character` `get` lists a DM campaign's party sheets, and `campaign` `summary` names a player campaign's party. A member with no sheet, and everyone when the server answers "There are no campaigns yet", goes in as an `archetype` entry: class and level, with the campaign's ruleset as `edition`, from the campaign's own skill or from the user. If more than one party could be meant, run each or ask which; lead with what you can run, not with what is missing. Say they stand in for the sheets. Never create a campaign or a sheet for a simulation |
 | "who wins" | `balance_simulate` with `archetype`, `monster`, `build` or `character` entries |
+| "my homebrew boss", a monster not in the SRD (a mind flayer), "an ogre with 120 HP" | `balance_simulate` with the stat block in `custom_monsters` (`based_on` an SRD monster for a changed one) and a `monster` entry naming it: read `references/homebrew-monsters-and-features.md` first. What it cannot express goes in `not_modelled`: tell the user it was not simulated |
+| "a Battle Master with Great Weapon Master", any subclass or feat | The class as `archetype`, the feature written out in that entry's `features` (never by name). Say which features you modelled and which you left out |
+| "the boss goes after our caster", "they focus the healer" | `policies.creatures`, entry name to policy: `{"creatures": {"Boss": "break_concentration"}}`. Not a `targeting` field on the entry |
 | "who wins from here", "should they run?" | The user gives the numbers: simulate from them. Put `current_hp` (and `temp_hp`) on each wounded entry, monsters included (`{"monster": "Ogre", "current_hp": 30}`), and spent slots and features in `uses_left`, by that entry's own keys (`{"slot:3": 0}` on a wizard, `{"Action Surge": 0}` on a fighter; a refusal lists the keys). These take count 1: give each wounded copy its own entry. `hp` is the maximum, not the HP left: never lower it to show wounds; give `hp` too when the user's maximum differs from the archetype's. A fight running in the server's `combat` tracker: `balance_simulate` `{"encounter": "current", "from_state": true}`, which refuses if none is running. Never call `combat` first to find out |
+| "inside an antimagic field", "a dead-magic zone", "spells need a check to work here" | `balance_simulate` with `antimagic` (fields and creature traits): read "Anti-magic fields and Counterspell" in `references/balance-and-encounters.md` first. The SRD Antimagic Field spell (a field `carried_by` its caster) needs `"concentration": true`, which the parameter text does not mention |
 | "is this feat overtuned", "what is its damage per round" | `balance_compare` (baseline = the official option) / `balance_dpr` |
 | "what does grappled do", "an ogre's stat block" | `rules_get` by name or ref; `rules_search` to find a name |
 
@@ -139,6 +143,7 @@ same order without it.
 | Who knows what, a character's view, checking a draft | `references/knowledge-and-perspectives.md` | `knowledge_check`, `in_character`, `continuity_check` |
 | Campaign records, handles, undo | `references/records-and-undo.md` | |
 | Encounter difficulty, damage per round, homebrew, simulation | `references/balance-and-encounters.md` | `homebrew_review` |
+| Homebrew or non-SRD monsters, feats and subclass features, targeting per creature, monster features in a simulation | `references/homebrew-monsters-and-features.md` | |
 | Rules, spells, monsters, dice | `references/rules-and-dice.md` | |
 
 ## What the server does not have
@@ -159,10 +164,14 @@ not quote it from memory as if the server had returned it.
   part of the answer.
 - **Fight odds.** `balance_simulate` gives win, defeat and death odds with 95% intervals. Quote the interval and the
   seed. For the risk to the party quote "A party member dies or is left dying", never "dies" alone (the dying's death
-  saves are not rolled); "Party defeated" is every PC at 0 HP, a TPK unless the enemies leave. Relay each `Caveat:`
-  line under the headline and the line saying who starts how ("Everyone starts at full HP …", "Starting state from
-  the entries: …" or "Resumed from a live fight: …"). It has no grid, no lair actions in an explicit call and no
-  morale; the result lists what it left out.
+  saves are not rolled); "Party defeated" is every PC at 0 HP, a TPK unless the enemies leave. The line "With enemies
+  on focus fire (the same fights)" reruns them with the other enemy targeting: when it is far from the headline,
+  report both. Relay each `Caveat:` line under the headline and the line saying who starts how ("Everyone starts at
+  full HP …", "Starting state from the entries: …" or "Resumed from a live fight: …"). It has no grid, no lair actions
+  in an explicit call and no morale; the result lists what it left out.
+- **Counterspell.** When the Assumptions say "a monster with Counterspell counters a spell", the enemies (a mage, a
+  lich, a 2024 archmage) can counter the party's spells. Say so whenever the party has casters, beside the party's
+  own counters.
 - **`Read as:` lines** mean the server repaired the call; it ran unless the result is a refusal (a repair line can come
   with one). Send the repaired form next time, and when the repair changed what was simulated (a count, another
   edition's stat block, `hp` read as the maximum), say so and report what the line names.

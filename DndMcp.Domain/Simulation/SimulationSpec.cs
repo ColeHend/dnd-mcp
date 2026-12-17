@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using DndMcp.Domain.Features;
+using DndMcp.Domain.Simulation.Archetypes;
 
 namespace DndMcp.Domain.Simulation;
 
@@ -34,6 +35,15 @@ public sealed record CombatantSpec
 
     [Description("A DSL build (as balance_dpr takes): a PC, NPC or homebrew creature. Needs hp and ac.")]
     public BuildSpec? Build { get; init; }
+
+    /// <summary>
+    /// Added to an archetype, build or character (Stage 3, 3.3): one feature or a list, each as <c>balance_compare</c>'s
+    /// feature. Published untyped, like <c>EncounterMonsterInput.Cr</c>, and checked by the argument guard
+    /// (<c>CheckedField</c> on <c>party</c>); the host binds it to <see cref="SimulationCombatant.Features"/>. The Domain
+    /// never reads this member.
+    /// </summary>
+    [Description("Added to an archetype, build or character: a feature or a list, each as compare's feature.")]
+    public object? Features { get; init; }
 
     [Description("A named party archetype (a simple class build for a level); give level (and edition).")]
     public string? Archetype { get; init; }
@@ -97,7 +107,7 @@ public sealed record CombatantSpec
     /// entry has: the model typed it, and a quiet fresh start would answer a question it did not ask.
     /// </summary>
     [Description("Uses it starts with, by name; count 1 only. Keys: \"slot:N\" (level N spell slots left), a limited feature " +
-                 "(\"Action Surge\", \"Second Wind\", \"Divine Smite\") or a monster's limited action (\"Fire Breath\"; 0: not recharged). Default: all.")]
+                 "(\"Action Surge\", \"Second Wind\", \"Lay on Hands\") or a monster's limited action (\"Fire Breath\"; 0: not recharged). Default: all.")]
     public IReadOnlyDictionary<string, int>? UsesLeft { get; init; }
 }
 
@@ -108,13 +118,16 @@ public sealed record CombatantSpec
 /// </summary>
 public sealed class PolicySpec
 {
-    [Description("Party targeting: \"focus_fire\" (default: lowest HP), \"spread\" (random) or \"threat\" (most dangerous).")]
+    [Description("Party targeting: focus_fire (default: lowest HP), spread (random), threat (most dangerous), healer_first or break_concentration.")]
     public string? Party { get; init; }
 
-    [Description("Enemy targeting: \"spread\" (default), \"focus_fire\", \"threat\", \"healer_first\" or \"break_concentration\".")]
+    [Description("Enemy targeting, the same values; default spread.")]
     public string? Enemies { get; init; }
 
-    [Description("Legendary Resistance: \"conditions\" (default: vs conditions and killing blows), \"always\" or \"never\".")]
+    [Description("Targeting per entry name, overriding its side: {name: value}.")]
+    public object? Creatures { get; init; }
+
+    [Description("Legendary Resistance: \"conditions\" (default: vs conditions, killing blows, counters of 3rd-level+ spells), \"always\" or \"never\".")]
     public string? LegendaryResistance { get; init; }
 
     [Description("Healing: \"downed\" (default: only allies at 0 HP), \"below_half\" or \"never\".")]
@@ -123,7 +136,7 @@ public sealed class PolicySpec
     [Description("Enemies keep attacking party members at 0 HP (death save failures). Default false.")]
     public bool? FinishDowned { get; init; }
 
-    [Description("Initiative ties go to the party. Default false (higher modifier, then a roll-off).")]
+    [Description("Initiative ties go to the party. Default false.")]
     public bool? PcsWinTies { get; init; }
 }
 
@@ -148,7 +161,8 @@ public sealed class CompareSpec
 /// parameter: the host builds them (from srd.db, from the tracker's rows), so they cost the published schema nothing and
 /// the model can never type them (contract X1).
 /// </summary>
-public sealed record SimulationCombatant(CombatantSpec Spec, StatBlock? Monster = null, CombatantStart? Start = null);
+public sealed record SimulationCombatant(CombatantSpec Spec, StatBlock? Monster = null, CombatantStart? Start = null,
+    IReadOnlyList<FeatureSpec>? Features = null);
 
 /// <summary>
 /// Everything <see cref="Simulator.Run"/> needs, minus host-only concerns: the seed is <see cref="Simulator.Run"/>'s own
@@ -193,6 +207,28 @@ public sealed class SimulationSpec
     public RulingsSpec? Rulings { get; init; }
 
     /// <summary>
+    /// The party archetypes' weapons (<c>magic_weapons</c>, Stage 2 item 2.6): one of <see cref="SimulationValues.MagicWeapons"/>;
+    /// null means "by_level" (a +1 weapon from level 11). It applies to party archetype entries only (sheets that fall back
+    /// to an archetype included); builds, monsters and enemy archetypes keep their own.
+    /// </summary>
+    public string? MagicWeapons { get; init; }
+
+    /// <summary>
+    /// Anti-magic fields and the creature traits that go with them (<c>antimagic</c>, Stage 2 item 2.11, S2-D5). Null, or
+    /// both lists empty, changes nothing: every fight runs exactly as without it.
+    /// </summary>
+    public AntimagicSpec? Antimagic { get; init; }
+
+    /// <summary>
+    /// Also run the same fights with the enemies on the other targeting policy (Stage 2 item 2.8, D6): focus_fire, or spread
+    /// when the run used focus_fire. The report's <see cref="SimulationReport.Sensitivity"/> then says how much the outcome
+    /// rests on how the enemies pick targets (12 Goblin Warriors against a level 3 party: 48% spread, 18% focus fire). The
+    /// pass gets only the work budget the fights left, and is skipped, never refused, when it does not fit. False by default,
+    /// so the Domain's tests, goldens and speed test do the work they did before; the tool sets it.
+    /// </summary>
+    public bool Sensitivity { get; init; }
+
+    /// <summary>
     /// Pick a live fight up where it stands (balance_simulate <c>from_state</c>, contract §6.11): the tracker's turn order
     /// instead of an initiative roll, and the round and turn to start at. Null: a fresh fight. With it, each entry's
     /// <see cref="SimulationCombatant.Start"/> usually carries the creature's state, <see cref="Surprise"/> must be none
@@ -208,6 +244,13 @@ public sealed class SimulationSpec
     /// explicit call's text byte for byte).
     /// </summary>
     public bool Lair { get; init; }
+
+    /// <summary>
+    /// Test seam (Stage 2): when set, it gives each build entry's archetype traits in place of the catalogue's, so tests can
+    /// run full fights with hand-built traits. Internal, so it is never serialized and the schema never sees it; settable,
+    /// because this class has no copy constructor and a helper sets it on a spec that already exists.
+    /// </summary>
+    internal Func<SimulationCombatant, ResolvedBuild, ArchetypeTraits?>? TraitsOverride { get; set; }
 }
 
 /// <summary>The simulator's limits, in one place so messages, descriptions and tests agree.</summary>

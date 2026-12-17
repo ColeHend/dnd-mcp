@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DndMcp.Domain.Core;
+using DndMcp.Domain.Simulation;
 using DndMcp.Formatting;
 using DndMcp.Formatting.Srd;
 using DndMcp.Hosting;
@@ -241,6 +242,14 @@ public sealed partial class RulesTools
         if (!hasRef && kindText is null && RulesTables.FindByName(name!) is { } table)
         {
             return table.Render();
+        }
+
+        // A custom stat block is given in a balance_simulate call and kept nowhere (Stage 3, B8).
+        if (hasRef && CustomStatBlocks.IsCustomRef(@ref!.Trim()))
+        {
+            throw new DndInputException(
+                $"{@ref.Trim()} names a block given in balance_simulate's custom_monsters; those blocks are not stored, so rules_get cannot show one; " +
+                "the block's fields are in the balance_simulate call that gave it.");
         }
 
         return hasRef

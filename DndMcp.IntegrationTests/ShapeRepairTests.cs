@@ -173,6 +173,24 @@ public sealed class ShapeRepairTests : IClassFixture<TestOnlyToolsServer>
     }
 
     [Fact]
+    public async Task CallTool_BalanceSimulateFeaturesAsAStringOrOneObject_AreRepairedAndSaid()
+    {
+        // [CheckedField] (Stage 3, GUARD): the repair layer reads the spliced schema of a party item's features, so a list
+        // sent as a JSON string, or one object where the list goes, is read as the list, with its Read as line, exactly as for
+        // a typed field. The repaired call gives the plain call's result.
+        const string Fighter = """{"name":"F","build":{"name":"F","level":5,"abilities":{"str":18},"attacks":[{"name":"Greatsword","count":2,"damage":"2d6","damage_type":"slashing","properties":["melee"]}]},"hp":44,"ac":18""";
+        string Call(string features) => $$"""{"party":[{{Fighter}},"features":{{features}}}],"enemies":[{"monster":"Goblin"}],"iterations":100,"seed":5}""";
+        const string One = """{"name":"X","modifiers":[{"kind":"to_hit","amount":1}]}""";
+
+        var plain = _server.SuccessText(await _server.CallToolJsonAsync("balance_simulate", Call("[" + One + "]")));
+        var asString = _server.SuccessText(await _server.CallToolJsonAsync("balance_simulate", Call(System.Text.Json.JsonSerializer.Serialize("[" + One + "]"))));
+        var single = _server.SuccessText(await _server.CallToolJsonAsync("balance_simulate", Call(One)));
+
+        Assert.Equal(plain + "\nRead as: argument 'party' item 1 field 'features' was a JSON string; read it as the array it holds.\n", asString);
+        Assert.Equal(plain + "\nRead as: argument 'party' item 1 field 'features' was one object, not a list; read it as a list of that one object.\n", single);
+    }
+
+    [Fact]
     public void WithReadAs_AResultThatWouldPassItsCeilingWithTheLines_IsCutAtALineWithItsFenceClosed()
     {
         // Stage 1 review F-H1: the lines go after the tool's text and count against the tool's ceiling (contract 3.4). A

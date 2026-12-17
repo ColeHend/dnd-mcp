@@ -11,8 +11,9 @@ namespace DndMcp.Domain.Simulation;
 /// <param name="Placeholder">A resumed fight's dead creature kept only for its place in the order (<see cref="CombatantStart.Placeholder"/>): left out of the report.</param>
 /// <param name="Archetype">The archetype's catalogue name for an archetype entry (for the report's caveats), else null.</param>
 /// <param name="Level">The entry's level as simulated (a build's or archetype's), else 0.</param>
+/// <param name="Monster">A monster entry's stat block (for the caveats' major gaps and the solo note), else null.</param>
 internal sealed record PreparedEntry(string Label, int Side, string Source, int[] Ids, bool DeathSaves, string Where, bool Placeholder = false,
-                                     string? Archetype = null, int Level = 0);
+                                     string? Archetype = null, int Level = 0, StatBlock? Monster = null);
 
 /// <summary>A validated, compiled run: what every fight shares, and what the report echoes.</summary>
 internal sealed record PreparedRun(
@@ -31,7 +32,12 @@ internal sealed record PreparedRun(
     string? CompareFeature,
     bool Resumed = false,
     IReadOnlyList<string>? InputNotes = null,
-    string? Start = null)
+    string? Start = null,
+    string? MagicWeapons = null,
+    FightSetup? Sensitivity = null,
+    IReadOnlyList<string>? IdleAssumptions = null,
+    IReadOnlyList<string>? IdlePolicies = null,
+    IReadOnlyDictionary<string, string>? ShortAssumptions = null)
 {
     public int Combatants => Setup.Templates.Length;
 }
@@ -69,11 +75,14 @@ internal static class SimulationPreparation
             .ToList();
         var expanded = new List<CombatantSpec>();
         var fightEdition = Match(V.Editions.Set, spec.Edition);
+        var magicWeapons = Match(SimulationValues.MagicWeapons.Set, spec.MagicWeapons);
         for (var e = 0; e < entries.Count; e++)
         {
             var (side, item, combatant) = entries[e];
             var where = Where(side, item, combatant?.Spec);
-            expanded.Add(CheckEntry(where, combatant, fightEdition, problems));
+
+            // magic_weapons is the party's equipment (S2-D4): enemy archetypes keep the +1 weapon from level 11.
+            expanded.Add(CheckEntry(where, combatant, fightEdition, problems, side == 0 ? magicWeapons : null, spec.Rulings, inputNotes));
 
             // The entry's own current_hp, temp_hp and uses_left become its start (contract Stage 1, 1.7, 1.13).
             if (combatant is not null && EntryStart.Gives(combatant.Spec))
@@ -91,11 +100,17 @@ internal static class SimulationPreparation
         }
 
         CheckCompare(spec, party, expanded, problems);
+        var antimagicEntries = AntimagicEntries(entries, expanded);
+        if (AntimagicPreparation.Any(spec.Antimagic))
+        {
+            AntimagicPreparation.Check(spec.Antimagic, antimagicEntries, problems); // Stage 2 hook (ANTI): the antimagic input's refusals
+        }
+        var creatureKeys = CreatureTargeting.Resolve(spec.Policies?.Creatures, antimagicEntries, problems);
         DslProblems.ThrowIfAny(problems, "simulation");
 
         var policies = spec.Policies ?? new PolicySpec();
-        var partyTargeting = Match(SimulationValues.Targeting.PartySet, policies.Party) ?? SimulationValues.Targeting.FocusFire;
-        var enemyTargeting = Match(SimulationValues.Targeting.EnemiesSet, policies.Enemies) ?? SimulationValues.Targeting.Spread;
+        var partyTargeting = Match(SimulationValues.Targeting.Set, policies.Party) ?? SimulationValues.Targeting.FocusFire;
+        var enemyTargeting = Match(SimulationValues.Targeting.Set, policies.Enemies) ?? SimulationValues.Targeting.Spread;
         var legendary = Match(SimulationValues.LegendaryResistance.Set, policies.LegendaryResistance) ?? SimulationValues.LegendaryResistance.Conditions;
         var healing = Match(SimulationValues.Healing.Set, policies.Healing) ?? SimulationValues.Healing.Downed;
         var surprise = Match(SimulationValues.Surprise.Set, spec.Surprise) ?? SimulationValues.Surprise.None;
@@ -106,6 +121,7 @@ internal static class SimulationPreparation
         var prepared = new List<PreparedEntry>();
         var labels = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var resolved = new ResolvedBuild?[expanded.Count];
+        var traits = new ArchetypeTraits?[expanded.Count];
         for (var e = 0; e < expanded.Count; e++)
         {
             var (side, item, combatant) = entries[e];
@@ -114,7 +130,13 @@ internal static class SimulationPreparation
             if (entry.Build is { } build)
             {
                 resolved[e] = BuildResolver.Resolve(build, entry.Level ?? build.Level ?? 1, spec.Rulings, where + " build", BuildUse.Simulation);
-                inputNotes.AddRange(resolved[e]!.InputNotes);
+                if (combatant.Features is not { Count: > 0 })
+                {
+                    // An entry with features had its notes said when its features were merged (EntryFeatures.Apply).
+                    inputNotes.AddRange(resolved[e]!.InputNotes);
+                }
+
+                traits[e] = TraitsFor(spec, combatant, resolved[e]!);
             }
 
             // An archetype's expansion always has a name (the catalogue's, "Wizard"), so it never falls through to its spelling.
@@ -130,21 +152,25 @@ internal static class SimulationPreparation
                 templates.Add(combatant.Monster is { } monster
                     ? CombatantCompiler.FromStatBlock(monster, entry, id, side, label, enemyHp == SimulationValues.EnemyHp.Roll && side == 1, spec.Lair)
                     : resolved[e] is { } resolvedBuild
-                        ? CombatantCompiler.FromBuild(resolvedBuild, entry, id, side, label, deathSaves)
+                        ? CombatantCompiler.FromBuild(resolvedBuild, entry, id, side, label, deathSaves, traits[e])
                         : CombatantCompiler.Placeholder(id, side, label));
             }
 
             var source = combatant.Monster is { } m
-                ? $"monster {m.Ref}"
+                ? CustomStatBlocks.IsCustomRef(m.Ref)
+                    ? m.BasedOn is { } basedOn ? $"custom block (from {basedOn})" : "custom block"
+                    : $"monster {m.Ref}"
                 : resolved[e] is null
                     ? "placeholder"
-                    : combatant.Spec.Archetype is { } archetype
+                    : (combatant.Spec.Archetype is { } archetype
                         ? $"archetype {PartyArchetypes.Canonical(archetype) ?? archetype} (level {Number(resolved[e]!.Level)}, {resolved[e]!.Edition})"
-                        : $"build \"{resolved[e]!.Name}\" (level {Number(resolved[e]!.Level)}, {resolved[e]!.Edition})";
+                        : $"build \"{resolved[e]!.Name}\" (level {Number(resolved[e]!.Level)}, {resolved[e]!.Edition})") +
+                      EntryFeatures.FromSuffix(combatant);
             prepared.Add(new PreparedEntry(baseLabel, side, source, ids, deathSaves || (combatant.Monster is not null && entry.DeathSaves == true), where,
                 StartPreparation.IsPlaceholder(combatant),
                 combatant.Spec.Archetype is { } named && resolved[e] is not null ? PartyArchetypes.Canonical(named) : null,
-                resolved[e]?.Level ?? 0));
+                resolved[e]?.Level ?? 0,
+                combatant.Monster));
         }
 
         var resume = spec.Resume is { } given ? StartPreparation.Order(given, prepared.Select(p => p.Ids).ToList()) : ((int[] Order, int StartAt)?)null;
@@ -152,6 +178,8 @@ internal static class SimulationPreparation
         var (unmatched, starts, entryStarts) = CompileStarts(entries, expanded, prepared, templates, resumedCreature, inputNotes);
         var first = Enumerable.Range(0, entries.Count).First(e => entries[e].Side != 0 || !prepared[e].Placeholder);
         var edition = Match(V.Editions.Set, spec.Edition) ?? EditionOf(entries[first].Combatant, resolved[first]);
+        var creatureTargeting = CreatureTargeting.Compile(
+            creatureKeys, prepared.Select(p => p.Ids).ToList(), templates.Count, id => templates[id].Start is not { Placeholder: true }, out var keyed);
         var setup = new FightSetup
         {
             Templates = templates.ToArray(),
@@ -161,6 +189,7 @@ internal static class SimulationPreparation
             RoundCap = spec.RoundCap,
             PartyTargeting = partyTargeting,
             EnemyTargeting = enemyTargeting,
+            CreatureTargeting = creatureTargeting,
             LegendaryResistance = legendary,
             Healing = healing,
             FinishDowned = policies.FinishDowned == true,
@@ -169,6 +198,11 @@ internal static class SimulationPreparation
             StartAt = resume?.StartAt ?? 0,
             StartRound = spec.Resume?.Round ?? 1,
             Seeded = resume is not null || templates.Any(t => t.Start is not null),
+            // Stage 2 hook (ANTI): the compiled antimagic input, null without one
+            // A custom block's creature traits reach the plan with no antimagic input (Stage 3, C3).
+            Fields = AntimagicPreparation.Any(spec.Antimagic, antimagicEntries)
+                ? AntimagicPreparation.Compile(spec.Antimagic, antimagicEntries, prepared.Select(p => p.Ids).ToList(), templates, spec.Resume is not null)
+                : null,
         };
         SetThreat(templates);
 
@@ -182,14 +216,16 @@ internal static class SimulationPreparation
             var entry = expanded[e];
             // Items named in the list the model wrote them in, and Read as lines for the feature's own items only, placed as
             // the call placed them ("compare feature modifiers item 1"): the base build's were printed with it (review F-S2).
-            var (merged, origins) = FeatureMerge.MergeWithOrigins(entry.Build!, compare.Feature!);
+            // An archetype member's variant follows the same collision rules as an entry's features (Stage 3, ARCH A3).
+            var (merged, origins) = EntryFeatures.ForCompare(prepared[e].Where, entries[e].Combatant, entry, compare.Feature!, inputNotes);
             var variantBuild = BuildResolver.Resolve(
                 merged, [entry.Level ?? merged.Level ?? 1], spec.Rulings, prepared[e].Where + " variant", BuildUse.Simulation, ItemNames.Merged(origins), "compare feature")[0];
             inputNotes.AddRange(variantBuild.InputNotes);
+            var variantEntry = EntryFeatures.ForCompareStats(prepared[e].Where, entries[e].Combatant, entry, variantBuild.Abilities, resolved[e]!.Abilities, inputNotes);
             var variantTemplates = templates.ToArray();
             foreach (var id in prepared[e].Ids)
             {
-                variantTemplates[id] = CombatantCompiler.FromBuild(variantBuild, entry, id, 0, templates[id].Label, prepared[e].DeathSaves);
+                variantTemplates[id] = CombatantCompiler.FromBuild(variantBuild, variantEntry, id, 0, templates[id].Label, prepared[e].DeathSaves, traits[e]);
                 variantTemplates[id].Threat = templates[id].Threat;
                 if (starts[e] is { } start)
                 {
@@ -198,38 +234,32 @@ internal static class SimulationPreparation
                 }
             }
 
-            variant = new FightSetup
-            {
-                Templates = variantTemplates,
-                Entries = setup.Entries,
-                Edition = setup.Edition,
-                Surprise = setup.Surprise,
-                RoundCap = setup.RoundCap,
-                PartyTargeting = setup.PartyTargeting,
-                EnemyTargeting = setup.EnemyTargeting,
-                LegendaryResistance = setup.LegendaryResistance,
-                Healing = setup.Healing,
-                FinishDowned = setup.FinishDowned,
-                PcsWinTies = setup.PcsWinTies,
-                FixedOrder = setup.FixedOrder,
-                StartAt = setup.StartAt,
-                StartRound = setup.StartRound,
-                Seeded = setup.Seeded,
-            };
+            variant = Copy(setup, variantTemplates, setup.EnemyTargeting, setup.CreatureTargeting);
             memberName = prepared[e].Label;
             featureName = compare.Feature!.Name;
+        }
+
+        // magic_weapons changes only party archetypes: with none in the party, say so rather than echo a choice that did nothing.
+        var partyArchetypes = entries.Where((entry, e) => entry.Side == 0 && entry.Combatant.Spec.Archetype is not null && !prepared[e].Placeholder).Any();
+        if (!MagicWeapons.IsDefault(magicWeapons) && !partyArchetypes)
+        {
+            inputNotes.Add($"{SimulationInput.ReadAsPrefix}magic_weapons \"{magicWeapons}\" changed nothing: it sets only party archetypes' weapons, and this party " +
+                           "has none (a build's magic weapon is an attack with the \"magical\" property).");
         }
 
         var echo = new List<PolicyEcho>
         {
             new("party", partyTargeting, SimulationValues.Targeting.Meaning(partyTargeting)),
             new("enemies", enemyTargeting, SimulationValues.Targeting.Meaning(enemyTargeting)),
-            new("legendary_resistance", legendary, SimulationValues.LegendaryResistance.Meaning(legendary)),
+            new("legendary_resistance", legendary, SimulationValues.LegendaryResistance.Meaning(legendary, ResistsCounters(setup))),
             new("healing", healing, SimulationValues.Healing.Meaning(healing)),
             new("finish_downed", setup.FinishDowned ? "true" : "false", setup.FinishDowned ? "enemies keep attacking party members at 0 HP" : "creatures at 0 HP are not attacked (an area with room can still catch them)"),
             new("pcs_win_ties", setup.PcsWinTies ? "true" : "false", setup.PcsWinTies ? "initiative ties go to the party" : "initiative ties: higher modifier, then a roll-off"),
         };
 
+        echo.InsertRange(2, CreatureEchoes(setup, partyTargeting, enemyTargeting, keyed));
+
+        var fighting = templates.Where(t => t.Start is not { Placeholder: true }).ToList();
         return new PreparedRun(
             setup,
             variant,
@@ -241,10 +271,14 @@ internal static class SimulationPreparation
             echo,
             [
                 .. Assumptions(templates.Where(t => t.Start is not { Placeholder: true }).ToList(), setup, enemyHp, surprise, spec.Lair),
-                .. PartyArchetypes.ReportAssumptions(entries
-                    .Select((entry, e) => (entry.Combatant.Spec.Archetype, Build: resolved[e], prepared[e].Placeholder))
-                    .Where(a => a.Archetype is not null && !a.Placeholder)
-                    .Select(a => (a.Archetype!, a.Build!.Level, a.Build.Edition))),
+                .. PartyArchetypes.ReportAssumptions(
+                    entries
+                        .Select((entry, e) => (entry.Combatant.Spec.Archetype, Build: resolved[e], prepared[e].Placeholder))
+                        .Where(a => a.Archetype is not null && !a.Placeholder)
+                        .Select(a => (a.Archetype!, a.Build!.Level, a.Build.Edition)),
+                    partyArchetypes ? magicWeapons : null),
+                .. FeatureAssumptions(entries, prepared, resolved),
+                .. (fighting.Any(t => t.Counters.Length > 0) ? [CounterspellLine] : Array.Empty<string>()),
                 .. StartAssumptions(setup, prepared, unmatched),
             ],
             Warnings(entries.Where((_, e) => !prepared[e].Placeholder).Select(e => (e.Side, e.Combatant.Monster)).ToList()),
@@ -253,8 +287,139 @@ internal static class SimulationPreparation
             featureName,
             setup.Seeded,
             inputNotes.Distinct(StringComparer.Ordinal).ToList(),
-            StartLine(setup, entryStarts));
+            StartLine(setup, entryStarts),
+            MagicWeapons.IsDefault(magicWeapons) ? null : magicWeapons,
+            // The same fights with the enemies on the other policy (Stage 2 item 2.8): the same templates, only the targeting differs.
+            spec.Sensitivity ? Copy(setup, setup.Templates, SimulationValues.Targeting.SensitivityPolicy(enemyTargeting), WithoutEnemyOverrides(setup)) : null,
+            IdleAssumptions(fighting, spec.Lair),
+            IdlePolicies(fighting),
+            ShortAssumptions(fighting));
     }
+
+    /// <summary>
+    /// What a monster's Counterspell does (Stage 3, F6), said once and only when a monster has one. It opens "Besides Parry
+    /// and Shield" so it does not contradict the line that says a monster's only reactions are Parry and Shield.
+    /// </summary>
+    internal const string CounterspellLine =
+        "Besides Parry and Shield, a monster with Counterspell counters a spell worth more than the use costs it; it keeps its last shared use for Shield.";
+
+    /// <summary>
+    /// The one line that names the features entries were given (Stage 3 A6, A8): only when some entry has any, so a call
+    /// without them has the same assumptions as before.
+    /// </summary>
+    private static IEnumerable<string> FeatureAssumptions(
+        IReadOnlyList<(int Side, int Item, SimulationCombatant Combatant)> entries, IReadOnlyList<PreparedEntry> prepared, ResolvedBuild?[] resolved)
+    {
+        var line = EntryFeatures.AssumptionLine(entries
+            .Select((entry, e) => (prepared[e].Label, Names: EntryFeatures.Names(entry.Combatant),
+                Druid: resolved[e] is { Level: >= 2 } && PartyArchetypes.Canonical(entry.Combatant.Spec.Archetype ?? string.Empty) == "druid"))
+            .ToList());
+        return line is null ? [] : [line];
+    }
+
+    /// <summary>
+    /// The map the sensitivity pass fights by (S3-D2): every enemy, overrides included, takes the flipped side policy, so the
+    /// enemy ids are cleared; party overrides stay. Null when nothing is left.
+    /// </summary>
+    private static string?[]? WithoutEnemyOverrides(FightSetup setup)
+    {
+        if (setup.CreatureTargeting is not { } own)
+        {
+            return null;
+        }
+
+        var left = own.Select((policy, id) => setup.Templates[id].Side == 1 ? null : policy).ToArray();
+        return left.Any(p => p is not null) ? left : null;
+    }
+
+    /// <summary>
+    /// The echo rows after the side rows: one per key that covers a creature that fights (the label as the simulator writes
+    /// it), then one per creature whose <c>hits_end_concentration</c> shapes a policy it has not been given a key for.
+    /// </summary>
+    private static List<PolicyEcho> CreatureEchoes(FightSetup setup, string partyTargeting, string enemyTargeting, List<(CreatureTargeting.Key Key, int[] Covered)> keyed)
+    {
+        var rows = new List<PolicyEcho>();
+        foreach (var (key, covered) in keyed)
+        {
+            rows.Add(new PolicyEcho(key.Label, key.Policy, CreatureMeaning(setup, covered[0], key.Policy)));
+        }
+
+        if (setup.Fields is { } fields)
+        {
+            var echoed = new HashSet<int>();
+            foreach (var trait in fields.Creatures.Where(c => c.HitsEndConcentration && c.Id < setup.Templates.Length))
+            {
+                var template = setup.Templates[trait.Id];
+                if (template.Start is { Placeholder: true } || setup.CreatureTargeting?[trait.Id] is not null)
+                {
+                    continue;
+                }
+
+                // One row per entry, not per copy: a counted block's copies all carry the trait (Stage 3, C3), and a row
+                // each would repeat it (the first copy's label is the entry's own).
+                var entry = Array.FindIndex(setup.Entries, ids => Array.IndexOf(ids, trait.Id) >= 0);
+                if (entry >= 0 && !echoed.Add(entry))
+                {
+                    continue;
+                }
+
+                var side = template.Side == 0 ? partyTargeting : enemyTargeting;
+                rows.Add(new PolicyEcho(template.Label, side, CreatureMeaning(setup, trait.Id, side)));
+            }
+        }
+
+        return rows;
+    }
+
+    /// <summary>
+    /// What a creature's policy does, for its echo row. A creature that ends concentration with its hits aims at a
+    /// concentrating enemy first whatever its policy says. A build keeps its target for the turn (<c>Fight.Pc</c>), so a
+    /// build on spread picks per turn; only a stat-block monster picks per attack.
+    /// </summary>
+    private static string CreatureMeaning(FightSetup setup, int id, string policy)
+    {
+        var template = setup.Templates[id];
+        if (policy != SimulationValues.Targeting.BreakConcentration && setup.Fields?.Creatures.Any(c => c.Id == id && c.HitsEndConcentration) == true)
+        {
+            var then = policy switch
+            {
+                SimulationValues.Targeting.FocusFire => "the lowest current HP",
+                SimulationValues.Targeting.Threat => "the highest expected damage per round",
+                SimulationValues.Targeting.HealerFirst => "enemies that can heal, then at random",
+                _ => "at random",
+            };
+            return $"concentrating enemies first (hits_end_concentration), then {then}";
+        }
+
+        return policy == SimulationValues.Targeting.Spread && template.Pc is not null
+            ? "a reachable enemy at random for each turn"
+            : SimulationValues.Targeting.Meaning(policy);
+    }
+
+    /// <summary>
+    /// <paramref name="setup"/> with other templates (a comparison's variant) or another enemy targeting policy (the
+    /// sensitivity pass), every other field the same, so the copy fights the same fights.
+    /// </summary>
+    private static FightSetup Copy(FightSetup setup, CombatantTemplate[] templates, string enemyTargeting, string?[]? creatureTargeting) => new()
+    {
+        Templates = templates,
+        Entries = setup.Entries,
+        Edition = setup.Edition,
+        Surprise = setup.Surprise,
+        RoundCap = setup.RoundCap,
+        PartyTargeting = setup.PartyTargeting,
+        EnemyTargeting = enemyTargeting,
+        CreatureTargeting = creatureTargeting,
+        LegendaryResistance = setup.LegendaryResistance,
+        Healing = setup.Healing,
+        FinishDowned = setup.FinishDowned,
+        PcsWinTies = setup.PcsWinTies,
+        FixedOrder = setup.FixedOrder,
+        StartAt = setup.StartAt,
+        StartRound = setup.StartRound,
+        Seeded = setup.Seeded,
+        Fields = setup.Fields,
+    };
 
     /// <summary>
     /// Who starts how, for the report's header (contract Stage 1, 1.4): the fresh-fight line when nothing changes the start;
@@ -292,16 +457,18 @@ internal static class SimulationPreparation
         var edition = SimulationInput.Unwrapped(V.Editions.Set, "edition", spec.Edition, notes);
         var surprise = SimulationInput.Unwrapped(SimulationValues.Surprise.Set, "surprise", spec.Surprise, notes);
         var enemyHp = SimulationInput.Unwrapped(SimulationValues.EnemyHp.Set, "enemy_hp", spec.EnemyHp, notes);
+        var magicWeapons = SimulationInput.Unwrapped(SimulationValues.MagicWeapons.Set, "magic_weapons", spec.MagicWeapons, notes);
         var policies = spec.Policies is not { } given
             ? null
             : new PolicySpec
             {
-                Party = SimulationInput.Unwrapped(SimulationValues.Targeting.PartySet, "policies party", given.Party, notes),
-                Enemies = SimulationInput.Unwrapped(SimulationValues.Targeting.EnemiesSet, "policies enemies", given.Enemies, notes),
+                Party = SimulationInput.Unwrapped(SimulationValues.Targeting.Set, "policies party", given.Party, notes),
+                Enemies = SimulationInput.Unwrapped(SimulationValues.Targeting.Set, "policies enemies", given.Enemies, notes),
                 LegendaryResistance = SimulationInput.Unwrapped(SimulationValues.LegendaryResistance.Set, "policies legendary_resistance", given.LegendaryResistance, notes),
                 Healing = SimulationInput.Unwrapped(SimulationValues.Healing.Set, "policies healing", given.Healing, notes),
                 FinishDowned = given.FinishDowned,
                 PcsWinTies = given.PcsWinTies,
+                Creatures = CreatureTargeting.Unquoted(given.Creatures, notes),
             };
         var party = UnwrappedEntries(spec.Party, 0, notes);
         var enemies = UnwrappedEntries(spec.Enemies, 1, notes);
@@ -324,8 +491,12 @@ internal static class SimulationPreparation
             Policies = policies,
             Compare = spec.Compare,
             Rulings = spec.Rulings,
+            MagicWeapons = magicWeapons,
+            Antimagic = spec.Antimagic,
             Resume = spec.Resume,
             Lair = spec.Lair,
+            Sensitivity = spec.Sensitivity,
+            TraitsOverride = spec.TraitsOverride,
         };
     }
 
@@ -456,6 +627,11 @@ internal static class SimulationPreparation
         Known(V.Editions.Set, "edition", spec.Edition, problems);
         Known(SimulationValues.Surprise.Set, "surprise", spec.Surprise, problems);
         Known(SimulationValues.EnemyHp.Set, "enemy_hp", spec.EnemyHp, problems);
+        if (spec.MagicWeapons is { } magicWeapons && !SimulationValues.MagicWeapons.Set.TryMatch(magicWeapons, out _))
+        {
+            problems.Add(SimulationValues.MagicWeapons.Refusal(magicWeapons));
+        }
+
         if (spec.Precision is { } precision && (!double.IsFinite(precision) || precision < SimulationLimits.MinPrecision || precision > SimulationLimits.MaxPrecision))
         {
             problems.Add(FormattableString.Invariant(
@@ -470,8 +646,8 @@ internal static class SimulationPreparation
 
         if (spec.Policies is { } policies)
         {
-            Known(SimulationValues.Targeting.PartySet, "policies party", policies.Party, problems);
-            Known(SimulationValues.Targeting.EnemiesSet, "policies enemies", policies.Enemies, problems);
+            Known(SimulationValues.Targeting.Set, "policies party", policies.Party, problems);
+            Known(SimulationValues.Targeting.Set, "policies enemies", policies.Enemies, problems);
             Known(SimulationValues.LegendaryResistance.Set, "policies legendary_resistance", policies.LegendaryResistance, problems);
             Known(SimulationValues.Healing.Set, "policies healing", policies.Healing, problems);
         }
@@ -490,7 +666,7 @@ internal static class SimulationPreparation
             ? OneLine(spec.Name) ?? OneLine(spec.Character) ?? OneLine(spec.Monster) ?? OneLine(spec.Build?.Name) ?? OneLine(spec.Archetype)
             : null;
         var where = name is null ? "combatant" : $"combatant ({DslText.Echo(name)})";
-        var entry = CheckEntry(where, combatant, Match(V.Editions.Set, edition), problems);
+        var entry = CheckEntry(where, combatant, Match(V.Editions.Set, edition), problems, rulings: rulings);
         DslProblems.ThrowIfAny(problems, "simulation");
         var label = OneLine(entry.Name) ?? (combatant.Monster is { } block ? block.Name : entry.Build?.Name ?? "combatant");
         if (combatant.Monster is { } monster)
@@ -498,16 +674,90 @@ internal static class SimulationPreparation
             return CombatantCompiler.FromStatBlock(monster, entry, 0, 0, label, rollHp: false);
         }
 
-        return entry.Build is { } build
-            ? CombatantCompiler.FromBuild(BuildResolver.Resolve(build, entry.Level ?? build.Level ?? 1, rulings, where + " build", BuildUse.Simulation), entry, 0, 0, label, pcLike: true)
-            : CombatantCompiler.Placeholder(0, 0, label);
+        if (entry.Build is not { } build)
+        {
+            return CombatantCompiler.Placeholder(0, 0, label);
+        }
+
+        // Traits too, so a start's slot pool names ("slot:3") are matched against the pools the fight will have.
+        var resolved = BuildResolver.Resolve(build, entry.Level ?? build.Level ?? 1, rulings, where + " build", BuildUse.Simulation);
+        return CombatantCompiler.FromBuild(resolved, entry, 0, 0, label, pcLike: true, CatalogTraits(combatant, resolved));
     }
+
+    /// <summary>
+    /// An entry's Stage 2 traits (S2-D3), found once per build entry and passed to every copy and to the compare variant:
+    /// the test seam's when <see cref="SimulationSpec.TraitsOverride"/> is set, else the catalogue's for an archetype
+    /// entry (enemy-side archetypes included), else null (a build, which never gets traits).
+    /// </summary>
+    internal static ArchetypeTraits? TraitsFor(SimulationSpec spec, SimulationCombatant combatant, ResolvedBuild resolved)
+    {
+        var traits = spec.TraitsOverride is { } seam ? seam(combatant, resolved) : CatalogTraits(combatant, resolved);
+        return AntimagicPreparation.HasField(spec.Antimagic) ? WithAntimagic(traits, combatant, resolved) : traits; // Stage 2 hook (ANTI): the fallback weapon in a field
+    }
+
+    /// <summary>
+    /// <paramref name="traits"/> with what a field changes for the entry (lane ANTI): a caster archetype's fallback weapon
+    /// (A1.6), and which of an archetype's attacks are a magic weapon ("+b X", its bonus) or magical by a feature (the 2014
+    /// monk's Ki-Empowered Strike) (A2.6). Set after the test seam, so a hand-built set keeps it; an entry with nothing to
+    /// change keeps its traits as they are (null stays null).
+    /// </summary>
+    private static ArchetypeTraits? WithAntimagic(ArchetypeTraits? traits, SimulationCombatant combatant, ResolvedBuild resolved)
+    {
+        var markers = new Dictionary<string, AttackMarker>(StringComparer.Ordinal);
+        if (combatant.Spec?.Archetype is not null)
+        {
+            foreach (var attack in resolved.Attacks)
+            {
+                if (attack.IsSpell || !attack.HasProperty(V.Properties.Magical))
+                {
+                    continue;
+                }
+
+                if (MagicWeapons.BonusOf(attack.Name) is var bonus && bonus > 0)
+                {
+                    markers[attack.Name] = new AttackMarker(bonus, false);
+                }
+                else if (resolved.Edition == V.Editions.E2014 && attack.Name == MartialArchetypes.KiEmpoweredStrike)
+                {
+                    markers[attack.Name] = new AttackMarker(0, true);
+                }
+            }
+        }
+
+        var antimagic = new AntimagicTraits { Fallback = AntimagicPreparation.FallbackWeapon(combatant, resolved), Markers = markers };
+        return antimagic.IsEmpty ? traits : (traits ?? ArchetypeTraits.None) with { Antimagic = antimagic };
+    }
+
+    /// <summary>Each entry as the antimagic input names it: its label (its name, else its default label), side, count and own build.</summary>
+    private static List<AntimagicEntry> AntimagicEntries(IReadOnlyList<(int Side, int Item, SimulationCombatant Combatant)> entries, IReadOnlyList<CombatantSpec> expanded) =>
+        entries.Select((entry, e) => new AntimagicEntry(
+            OneLine(expanded[e].Name) ?? (entry.Combatant?.Monster is { } block ? block.Name : expanded[e].Build?.Name ?? "combatant"),
+            entry.Side,
+            expanded[e].Count ?? 1,
+            entry.Combatant?.Spec?.Archetype is null ? expanded[e].Build : EntryFeatures.Fragment(entry.Combatant),
+            entry.Combatant?.Monster)).ToList();
+
+    /// <summary>
+    /// The catalogue's traits for an archetype entry at its resolved level and edition, or null. It reads the entry as
+    /// given: the expanded entry has no <c>archetype</c> any more.
+    /// </summary>
+    private static ArchetypeTraits? CatalogTraits(SimulationCombatant combatant, ResolvedBuild resolved) =>
+        combatant.Spec?.Archetype is { } archetype && PartyArchetypes.Canonical(archetype) is { } canonical
+            ? ArchetypeCatalog.Traits(canonical, resolved.Level, resolved.Edition)
+            : null;
 
     /// <param name="where">The entry as messages name it ("party item 2 (Fighter)").</param>
     /// <param name="fightEdition">The fight's edition when the spec gives one: an archetype entry without its own follows it.</param>
-    private static CombatantSpec CheckEntry(string where, SimulationCombatant? combatant, string? fightEdition, List<string> problems)
+    /// <param name="magicWeapons">
+    /// The canonical <c>magic_weapons</c> value for a party entry, else null (the default): how an archetype's weapon is
+    /// expanded (<see cref="PartyArchetypes.Expand"/>).
+    /// </param>
+    private static CombatantSpec CheckEntry(
+        string where, SimulationCombatant? combatant, string? fightEdition, List<string> problems, string? magicWeapons = null, RulingsSpec? rulings = null,
+        List<string>? notes = null)
     {
         var spec = combatant?.Spec;
+        var before = problems.Count;
         if (combatant is null || spec is null)
         {
             problems.Add($"{where}: is null; give an object with monster, build, archetype or character.");
@@ -564,7 +814,7 @@ internal static class SimulationPreparation
 
             try
             {
-                expanded = Overlay(PartyArchetypes.Expand(archetype, spec.Level.Value, spec.Edition ?? fightEdition), spec);
+                expanded = Overlay(PartyArchetypes.Expand(archetype, spec.Level.Value, spec.Edition ?? fightEdition, magicWeapons), spec);
             }
             catch (DndInputException ex)
             {
@@ -597,6 +847,12 @@ internal static class SimulationPreparation
             problems.Add($"{where}: save_proficiencies needs a build; a monster's saves come from its stat block (override one with saves).");
         }
 
+        if (spec.Edition is not null && CustomStatBlocks.IsCustomRef(combatant.Monster?.Ref))
+        {
+            // A custom block is not looked up in the rules data, so an edition on the entry could only be ignored.
+            problems.Add($"{where}: a custom block's edition goes in custom_monsters; leave edition out.");
+        }
+
         if (spec.Name is { } name && !DslText.IsOneLine(name, DslLimits.MaxBuildNameLength))
         {
             problems.Add($"{where}: name must be one line of at most {DslLimits.MaxBuildNameLength} characters.");
@@ -625,7 +881,8 @@ internal static class SimulationPreparation
             }
         }
 
-        return expanded;
+        // Stage 3 (ARCH): the entry's features, merged into its build; refused on a monster and on a placeholder.
+        return problems.Count == before ? EntryFeatures.Apply(where, combatant, expanded, rulings, problems, notes) : expanded;
     }
 
     /// <summary>
@@ -769,7 +1026,7 @@ internal static class SimulationPreparation
         return level is >= DslLimits.MinLevel and <= DslLimits.MaxLevel && PartyArchetypes.Canonical(name) is { } canonical ? (canonical, level) : null;
     }
 
-    private static string UniqueLabel(Dictionary<string, int> labels, string label)
+    internal static string UniqueLabel(Dictionary<string, int> labels, string label)
     {
         if (!labels.TryGetValue(label, out var seen))
         {
@@ -800,6 +1057,15 @@ internal static class SimulationPreparation
             problems.Add(SimulationInput.Refusal(set, field, text));
         }
     }
+
+    /// <summary>
+    /// A 2024 fight where Legendary Resistance can meet Counterspell (S2-D6): a creature with uses casts a spell of 3rd level
+    /// or higher, and its opponents have a counterspeller. Only then does the policy's echo name the Counterspell clause.
+    /// </summary>
+    private static bool ResistsCounters(FightSetup setup) =>
+        setup.Is2024 && setup.Templates.Any(t => t.LegendaryResistance > 0 && setup.CanCounter(1 - t.Side) &&
+            t.Actions.Concat(t.BonusActions).Concat(t.Limited).Concat(t.LegendaryActions).Concat(t.Multiattacks.SelectMany(m => m.Steps.Select(s => s.Action).Concat(m.Options)))
+                .Any(a => a.IsSpell && a.Source.SpellLevel >= Fight.ResistedCounterLevel));
 
     private static void InRange(string where, string field, int? value, int min, int max, List<string> problems)
     {
@@ -862,6 +1128,116 @@ internal static class SimulationPreparation
         : action.IsAutoHit ? action.MeanDamage * action.Targets
         : 0;
 
+    /// <summary>The out-of-lair line of <see cref="Assumptions"/>: it matters only when a legendary creature fights.</summary>
+    internal const string NoLairLine =
+        "No lair actions: the fight is not in a lair (legendary action and Legendary Resistance counts are the non-lair ones).";
+
+    /// <summary>The monster spells line of <see cref="Assumptions"/>: it matters only when a monster can cast a spell.</summary>
+    internal const string MonsterSpellsLine =
+        "Monster spells are cast at their own level (no upcasting); a monster does not start a concentration spell while concentrating.";
+
+    /// <summary>The monster behaviour line of <see cref="Assumptions"/>: it matters only when a stat-block monster fights.</summary>
+    internal const string MonsterBehaviourLine =
+        "Monsters choose by expected damage (greedy) against the targets their side's policy picks, heal an ally at 25% HP or less, and Dodge when nothing is usable. A condition an action imposes adds its worth times its chance to land: the target's damage per round if it takes its turns (paralyzed, stunned, incapacitated), a quarter if it hampers it (restrained, frightened, prone …), a tenth for exhaustion.";
+
+    /// <summary>
+    /// The first sentence of <see cref="MonsterBehaviourLine"/>: what the Markdown prints in its place when stat-block
+    /// monsters fight but none imposes a condition (Stage 3 S6), so the sentence about conditions is idle. Starts with the
+    /// whole line's own first words, so a change to the line shows in the test that pins the two together.
+    /// </summary>
+    internal const string MonsterBehaviourShort =
+        "Monsters choose by expected damage (greedy) against the targets their side's policy picks, heal an ally at 25% HP or less, and Dodge when nothing is usable.";
+
+    /// <summary>The frightened line of <see cref="Assumptions"/>: it matters only when something can frighten or charm.</summary>
+    internal const string FrightenedLine = "Frightened and charmed ignore line of sight; frightened gives Disadvantage while its source lives.";
+
+    /// <summary>The escape line of <see cref="Assumptions"/>: it matters only when something can restrain with an escape DC.</summary>
+    internal const string EscapeLine = "A creature restrained by something with an escape DC spends its Action trying to escape every turn.";
+
+    /// <summary>
+    /// The general lines of <see cref="Assumptions"/> that say nothing about this fight (plan D13): the out-of-lair line with
+    /// no legendary creature, the monster spells line with no monster spell, the frightened line when nothing frightens or charms, the escape line with nothing that restrains
+    /// with an escape DC, the monster behaviour line with no stat-block monster. The host leaves them out of the text to keep a typical result under 8,000 characters; the
+    /// report's <see cref="SimulationReport.Assumptions"/> keeps every line, so the serialized report (and the goldens that
+    /// hash it) does not change.
+    /// </summary>
+    /// <param name="templates">The creatures that fight (placeholders left out: they never act).</param>
+    private static IReadOnlyList<string> IdleAssumptions(List<CombatantTemplate> templates, bool lair)
+    {
+        var idle = new List<string>();
+        if (!lair && !templates.Any(t => t.LegendaryUses > 0 || t.LegendaryResistance > 0 || t.LegendaryActions.Length > 0))
+        {
+            idle.Add(NoLairLine);
+        }
+
+        if (!templates.Any(t => t.Pc is null && MonsterActions(t).Concat(t.Parries).Concat(t.Limited).Any(a => a.IsSpell)))
+        {
+            idle.Add(MonsterSpellsLine);
+        }
+
+        // Nothing frightens or charms: the line says nothing. The condition test is parenthesised so a term appended later
+        // binds to both conditions (review Q4).
+        if (!templates.Any(t => ConditionTemplates(t).Any(c => (c.Condition == Cond.Frightened || c.Condition == Cond.Charmed) && !c.LosesTurns)))
+        {
+            idle.Add(FrightenedLine);
+        }
+
+        if (!templates.Any(t => ConditionTemplates(t).Any(c => c.Condition == Cond.Restrained && c.Duration == DurationKind.UntilEscape && c.EscapeDc > 0)))
+        {
+            idle.Add(EscapeLine);
+        }
+
+        // Builds and archetypes choose by their own rules, so the line says nothing when no stat-block monster fights.
+        if (!templates.Any(t => t.Pc is null))
+        {
+            idle.Add(MonsterBehaviourLine);
+        }
+
+        return idle;
+    }
+
+    /// <summary>
+    /// Policy echo rows that name something no fighting creature has (Stage 3 S6): <c>legendary_resistance</c> with no
+    /// Legendary Resistance. The Markdown leaves the row out; the JSON keeps every row.
+    /// </summary>
+    private static IReadOnlyList<string> IdlePolicies(List<CombatantTemplate> templates) =>
+        templates.Any(t => t.LegendaryResistance > 0) ? [] : ["legendary_resistance"];
+
+    /// <summary>
+    /// Assumption lines the Markdown prints in a shorter form (Stage 3 S6): the monster behaviour line without its second
+    /// sentence when a stat-block monster fights but none imposes a condition. Empty when the whole line is idle (it is
+    /// left out then) or the second sentence matters.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> ShortAssumptions(List<CombatantTemplate> templates)
+    {
+        var short_ = new Dictionary<string, string>(StringComparer.Ordinal);
+        var monsters = templates.Where(t => t.Pc is null).ToList();
+        if (monsters.Count > 0 && !monsters.Any(t => ConditionTemplates(t).Any()))
+        {
+            short_[MonsterBehaviourLine] = MonsterBehaviourShort;
+        }
+
+        return short_;
+    }
+
+    /// <summary>
+    /// Every condition a creature can impose or starts under: its actions' (with their on-hit riders), its traits', a
+    /// build's saves and hits, and a resumed creature's live conditions, so a restraint from any of them keeps the escape
+    /// line. The escape rule it mirrors is <c>Fight.TryEscape</c>'s: restrained, until escape, with a DC.
+    /// </summary>
+    private static IEnumerable<ConditionTemplate> ConditionTemplates(CombatantTemplate t)
+    {
+        var actions = MonsterActions(t).Concat(t.Parries).Concat(t.Limited).ToList();
+        var all = actions.Select(a => a.Condition)
+            .Concat(actions.SelectMany(a => a.ExtraConditions))
+            .Concat(actions.SelectMany(a => a.OnHit.SelectMany(h => h.ExtraConditions.Prepend(h.Condition))))
+            .Concat(new[] { t.Retaliation, t.Aura, t.DeathBurst }.Select(e => e?.Condition))
+            .Concat(t.Pc?.SaveCondition ?? [])
+            .Concat(t.Pc?.OnHitCondition ?? [])
+            .Concat(t.Start?.Conditions.Select(c => c.Template) ?? []);
+        return all.OfType<ConditionTemplate>();
+    }
+
     /// <param name="templates">The creatures that fight (placeholders left out: they never act).</param>
     private static IReadOnlyList<string> Assumptions(List<CombatantTemplate> templates, FightSetup setup, string enemyHp, string surprise, bool lair)
     {
@@ -872,12 +1248,12 @@ internal static class SimulationPreparation
             "No opportunity attacks but a build's reaction extra attacks (at their per-round chance). A monster's only reactions are Parry (that one attack; only a melee attack if its text says melee attack) and Shield (+5 AC until the start of the caster's next turn), each used when it turns a hit (not a critical hit) into a miss.",
             lair
                 ? "In a lair: legendary action and Legendary Resistance counts are the in-lair ones where the stat block has them; lair actions themselves are never simulated."
-                : "No lair actions: the fight is not in a lair (legendary action and Legendary Resistance counts are the non-lair ones).",
-            "Monster spells are cast at their own level (no upcasting); a monster does not start a concentration spell while concentrating.",
-            "Frightened and charmed ignore line of sight; frightened gives Disadvantage while its source lives.",
-            "Monsters choose by expected damage (greedy) against the targets their side's policy picks, heal an ally at 25% HP or less, and Dodge when nothing is usable. A condition an action imposes adds its worth times its chance to land: the target's damage per round if it takes its turns (paralyzed, stunned, incapacitated), a quarter if it hampers it (restrained, frightened, prone …), a tenth for exhaustion.",
+                : NoLairLine,
+            MonsterSpellsLine,
+            FrightenedLine,
+            MonsterBehaviourLine,
             "Areas catch the DMG's typical number of creatures (\"Targets in Areas of Effect\", ±1d3 not modelled), never an ally: the standing ones first, front line before back, then those at 0 HP while there is room (a dying creature fails a death save); the damage is rolled once for all.",
-            "A creature restrained by something with an escape DC spends its Action trying to escape every turn.",
+            EscapeLine,
         };
 
         var builds = templates.Where(t => t.Pc is not null).Select(t => t.Pc!.Build).DistinctBy(b => b.Name).ToList();

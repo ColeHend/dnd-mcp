@@ -596,10 +596,13 @@ public sealed class ScenarioCombatBelmakorTests(ScenarioCombatBelmakorPlay play)
         var text = play.SimulationExplicit;
         Assert.StartsWith("# Fight simulation: Aiden Ironstar, Belmakor Silverwind, Ignis and 2 more entries vs Mummy Lord, Mummy ×2\n\n" +
                           "**The party wins 100%** of 2,000 fights (all 2,000; 95% CI 99.81–100%).\n" +
-                          "A party member dies or is left dying: 24.75% (22.91–26.69%) · dies 0% (0–0.19%) · left dying 24.75% (22.91–26.69%).\n", text, StringComparison.Ordinal);
+                          "A party member dies or is left dying: 3.35% (2.65–4.23%) · dies 0% (0–0.19%) · left dying 3.35% (2.65–4.23%).\n", text, StringComparison.Ordinal);
         Assert.Contains("\nParty defeated (every PC at 0 HP: a TPK unless the enemies leave) 0% (0–0.19%) · draw at round 20 0% (0–0.19%).\n", text, StringComparison.Ordinal);
         Assert.Contains("*\nEveryone starts at full HP with every resource, as in a fresh fight after a long rest.\n\n### Per combatant", text, StringComparison.Ordinal);
-        Assert.Contains("Rounds: mean 1.79 (95% CI 1.77–1.81), median 2, 90th percentile 2.\n", text, StringComparison.Ordinal);
+        // Re-taken in Stage 2 (lanes WIRE and ALLY, measured on the wave 2 merge): the casters cast their slot plans, Aiden's
+        // aura and Ignis's Bardic Inspiration help (24.75% left dying and 1.79 rounds before). Re-taken in lane ANTI (A4):
+        // Torch, a level 12 wizard archetype, counters the Mummy Lord's spells (8.7% left dying and 1.16 rounds before).
+        Assert.Contains("Rounds: mean 1.11 (95% CI 1.09–1.12), median 1, 90th percentile 2.\n", text, StringComparison.Ordinal);
         Assert.Contains("| Belmakor Silverwind | party | build \"Belmakor L12 Bladesinger (fixture)\" (level 12, 2014) | 22 | 110.0 |", text, StringComparison.Ordinal);
         Assert.Contains("| Lieutenant James Torch | party | archetype wizard (level 12, 2014) | 14 | 74.0 |", text, StringComparison.Ordinal);
         Assert.Contains("| Aiden Ironstar | party | archetype paladin (level 12, 2014) |", text, StringComparison.Ordinal);
@@ -625,13 +628,12 @@ public sealed class ScenarioCombatBelmakorTests(ScenarioCombatBelmakorPlay play)
             "resume a fight, so this report has no explicit form; the same call with the same seed repeats it. These notes are this encounter's own.\n\n" +
             "- Serif is left out: Serif (artificer 12) has no sim_profile and artificer is not a party archetype (fighter, barbarian, paladin, ranger, " +
             "rogue, monk, cleric, druid, wizard, sorcerer, warlock, bard): give the sheet a sim_profile or leave Serif out.\n" +
-            "- Aiden Ironstar: Divine Smite has no slots left (the sheet records no spell slots; give the sheet its slots with campaign_character update).\n" +
+            "- Aiden Ironstar: the sheet records no spell slots, so the resumed fight casts no slot spells (give the sheet its slots with campaign_character update).\n" +
             "- Belmakor Silverwind: Arcane Recovery is not simulated.\n" +
             "- Belmakor Silverwind: spell slots are not simulated: 1st-level 3/4 left, 2nd-level 3/3 left, 3rd-level 3/3 left, 4th-level 3/3 left, " +
             "5th-level 1/2 left, 6th-level 1/1 left.\n" +
-            "- Lieutenant James Torch: spell slots are not simulated: 1st-level 4/4 left, 2nd-level 3/3 left.\n" +
-            "- Vars Nocturne: the sheet records no spell slots, so the resumed fight does not cast Hunter's Mark (1st level or higher) (give the sheet " +
-            "its slots with campaign_character update).\n" +
+            "- Vars Nocturne: the sheet records no spell slots, so the resumed fight casts no slot spells (give the sheet its slots with " +
+            "campaign_character update).\n" +
             "- Mummy Lord: spell slots are not simulated: 3rd-level 3/3 left, 4th-level 3/3 left.\n\n",
             first[..first.IndexOf("# Fight simulation: ", StringComparison.Ordinal)]);
         Assert.Contains("# Fight simulation: Aiden Ironstar, Belmakor Silverwind, Ignis and 2 more entries vs Mummy Lord, Mummy, Mummy 2\n", first, StringComparison.Ordinal);
@@ -643,15 +645,18 @@ public sealed class ScenarioCombatBelmakorTests(ScenarioCombatBelmakorPlay play)
         Assert.Contains("| Mummy Lord | enemy | monster 2014/monster/mummy-lord | 17 | 41.0 |", first, StringComparison.Ordinal);
         Assert.Contains("| Mummy | enemy | monster 2014/monster/mummy | 11 | 2.0 |", first, StringComparison.Ordinal);
         Assert.Contains("| Mummy 2 | enemy | monster 2014/monster/mummy | 11 | 2.0 |", first, StringComparison.Ordinal);
-        Assert.Contains("**The party wins 100%** of 2,000 fights", first, StringComparison.Ordinal);
         // Fix F2, review CR03: Vars's sheet records no spell slots, so he casts no Hunter's Mark in the resumed fight. F3,
         // review F2R05: Aiden's (paladin 6 / sorcerer 6) records none either, so his Divine Smite has none, and a note says so.
-        Assert.Contains(" · left dying 19.45% (17.77–21.24%).\n", first, StringComparison.Ordinal);
+        // Since Stage 2 (lane WIRE X5) those are empty slot pools, and Torch's slots are his pools (no "not simulated" note).
+        // Re-taken there, with ALLY's aura, on the wave 2 merge: 100% and 19.45% left dying before. Re-taken in lane ANTI
+        // (A4): Torch, the wizard archetype, may counter the Mummy Lord once he is back up (20.8% left dying and 1.27 rounds before).
+        Assert.Contains("**The party wins 99.9%** of 2,000 fights", first, StringComparison.Ordinal);
+        Assert.Contains(" · left dying 20% (18.31–21.81%).\n", first, StringComparison.Ordinal);
 
         // Stage 1, 1.4: the encounter form gets the same header; a resumed fight says nobody starts fresh.
         Assert.Contains("*\nResumed from a live fight: each combatant starts with the live state's HP, conditions and uses left (HP at start in the table).\n\n",
             first, StringComparison.Ordinal);
         Assert.DoesNotContain("Everyone starts at full HP", first, StringComparison.Ordinal);
-        Assert.Contains("Rounds: mean 1.13 (95% CI 1.11–1.14), median 1, 90th percentile 2.\n", first, StringComparison.Ordinal);
+        Assert.Contains("Rounds: mean 1.26 (95% CI 1.24–1.29), median 1, 90th percentile 2.\n", first, StringComparison.Ordinal);
     }
 }

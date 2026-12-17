@@ -99,7 +99,7 @@ internal static partial class SimulationMarkdown
             Warnings(report),
             Policies(report),
             Assumptions(report),
-            Notes(report.InputNotes, notes),
+            Notes(report.InputNotes, report.RunNotes, notes),
             SeedLine(report, seedGiven),
         };
 
@@ -238,8 +238,7 @@ internal static partial class SimulationMarkdown
         var dying = report.AnyPartyDying.Count == 0
             ? "."
             : $" · left dying {Percent(report.AnyPartyDying.Estimate)} ({Interval(report.AnyPartyDying)}).\n" +
-              "*Left dying: at 0 HP and not stable when the fight stopped (once a side has nobody above 0 HP); their death saves are " +
-              "not rolled.*";
+              "*Left dying: at 0 HP and not stable when the fight stopped; their death saves are not rolled.*";
         var caveats = report.Caveats.Count == 0 ? string.Empty : "\n" + string.Join("\n", report.Caveats);
         return
             $"**The party wins {Percent(report.PartyWins.Estimate)}** of {fights} fights ({Every(report.PartyWins)}95% CI {Interval(report.PartyWins)}).\n" +
@@ -248,7 +247,31 @@ internal static partial class SimulationMarkdown
             $"Party defeated (every PC at 0 HP: a TPK unless the enemies leave) {Percent(report.PartyDefeated.Estimate)} ({Interval(report.PartyDefeated)}) · " +
             $"draw at round {report.RoundCap.ToString(Invariant)} {Percent(report.Draw.Estimate)} ({Interval(report.Draw)}).\n" +
             $"Rounds: mean {Decimal(report.Rounds.Mean.Mean, 2)} (95% CI {Decimal(report.Rounds.Mean.Low, 2)}–{Decimal(report.Rounds.Mean.High, 2)}), " +
-            $"median {Number(report.Rounds.P50)}, 90th percentile {Number(report.Rounds.P90)}." + caveats;
+            $"median {Number(report.Rounds.P50)}, 90th percentile {Number(report.Rounds.P90)}." + Sensitivity(report) + caveats;
+    }
+
+    /// <summary>
+    /// The sensitivity line (Stage 2 item 2.8, D6), under the rounds and above the caveats: the same fights with the enemies
+    /// on the other targeting policy, so a model can tell a result that rests on how the enemies pick targets (12 Goblin
+    /// Warriors against a level 3 party: 48% with spread, 18% with focus fire) from one that does not. A skipped pass is
+    /// always said, with what leaves room for it: it is skipped only when the run used more than half the work budget, so
+    /// that needs no second test here (lane POLISH P12, check RE1: re-counting the run's work from the report missed a
+    /// resumed fight's placeholder creatures, and a skip near the edge went unsaid).
+    /// </summary>
+    private static string Sensitivity(SimulationReport report)
+    {
+        if (report.Sensitivity is not { } other)
+        {
+            return string.Empty;
+        }
+
+        var enemies = other.EnemyPolicy == SimulationValues.Targeting.FocusFire ? "enemies on focus fire" : "enemies spreading their attacks";
+        if (other.Skipped)
+        {
+            return $"\nSensitivity ({enemies}) skipped: it would exceed the work limit; fewer fights or a lower round_cap leave room.";
+        }
+
+        return $"\nWith {enemies} (the same fights): the party wins {Percent(other.PartyWins.Estimate)} (95% CI {Interval(other.PartyWins)}).";
     }
 
     // "all 10,000; " / "none; ": a whole-run result is exact for these fights, and the interval says what it means beyond them.
@@ -273,6 +296,11 @@ internal static partial class SimulationMarkdown
                 _ => "no surprise",
             },
         };
+
+        if (report.MagicWeapons is { } magicWeapons)
+        {
+            parts.Add($"party magic weapons {magicWeapons}");
+        }
 
         if (report.Precision is { } precision)
         {
@@ -326,14 +354,14 @@ internal static partial class SimulationMarkdown
         ]);
 
         // "The rest die at 0 HP" is untrue of a monster that regenerates from 0 HP (a troll is down until its turn), so the
-        // note leaves it out when one fights (contract Stage 1, 1.4, C05).
+        // note leaves it out when one fights (contract Stage 1, 1.4, C05). "Dying at end" is said here only when the
+        // headline's "Left dying" note, which defines it, is not printed (plan D13: a typical result stays under 8,000).
         var restDie = report.Combatants.Any(c => c.RegeneratesFromZero) ? string.Empty : " (the rest die at 0 HP)";
+        var dying = report.AnyPartyDying.Count == 0 ? "Dying at end: at 0 HP and not stable. " : string.Empty;
         return "### Per combatant\n\n" +
                "Per creature per fight; copies of an entry are pooled and share one initiative roll. Damage is after resistances; " +
-               $"(effective): only the HP it removed. Dead at end: every party member and whatever makes death saves{restDie}. " +
-               "Dying at end: at 0 HP and not stable when the fight stopped. Kills: the other side's deaths it caused (by damage, " +
-               "an outright kill such as Power Word Kill, or a sixth level of exhaustion); a death from failed death saves (or " +
-               "regeneration stopped at 0 HP) is credited to no one.\n\n" +
+               $"(effective): the HP removed. Dead at end: every party member and whatever makes death saves{restDie}. " +
+               $"{dying}Kills: a death from failed death saves or stopped regeneration counts for no one.\n\n" +
                SrdMarkdownText.Table(
                    ["Combatant", "Side", "From", "AC", report.Resumed ? "HP at start" : "HP", "Dropped to 0", "Dead at end", "Dying at end", "HP lost mean (p50 / p90)", "Damage dealt (effective)", "Damage taken (effective)", "Kills"],
                    rows);
@@ -344,7 +372,7 @@ internal static partial class SimulationMarkdown
         var lines = new List<string>();
         foreach (var c in report.Combatants)
         {
-            var items = c.Resources.Select(ResourceText).ToList();
+            var items = ResourceItems(c.Resources);
             if (c.LegendaryResistanceSpent is { } lr)
             {
                 items.Add($"Legendary Resistance {Decimal(lr, 2)} used");
@@ -379,20 +407,56 @@ internal static partial class SimulationMarkdown
         return "### Resources used per fight (mean)\n\n" + body;
     }
 
-    // "Action Surge 0.97 of 1", "Fire Breath 1.80" (a recharge: no fixed number), "3rd-level slots 1.20 of 3".
-    private static string ResourceText(ResourceUsage usage)
+    /// <summary>
+    /// A creature's resources as items: each limited use on its own ("Action Surge 0.97 of 1", "Fire Breath 1.80" for a
+    /// recharge, which has no fixed number), and its spell pools together as one item where the first was (Stage 2 item
+    /// R2.5): "spell slots used 1st 1.20 of 4, 2nd 0.80 of 3; Mystic Arcanum 6th 1.00 of 1". A caster's nine slot levels
+    /// as nine items filled the line's room and pushed its other resources past the cap.
+    /// </summary>
+    private static List<string> ResourceItems(IReadOnlyList<ResourceUsage> resources)
     {
-        var name = SlotPool().Match(usage.Name) is { Success: true } pool
-            ? $"{Ordinal(int.Parse(pool.Groups[1].Value, Invariant))}-level slots"
-            : usage.Name;
-        return usage.Available > 0
-            ? $"{name} {Decimal(usage.MeanUsed, 2)} of {usage.Available.ToString(Invariant)}"
-            : $"{name} {Decimal(usage.MeanUsed, 2)}";
+        var items = new List<string>();
+        var slots = new List<string>();
+        var arcana = new List<string>();
+        var at = -1;
+        foreach (var usage in resources)
+        {
+            var pool = SpellPool().Match(usage.Name);
+            if (!pool.Success)
+            {
+                items.Add($"{usage.Name} {Used(usage)}");
+                continue;
+            }
+
+            at = at < 0 ? items.Count : at;
+            (pool.Groups["kind"].Value == "slot" ? slots : arcana).Add($"{Ordinal(int.Parse(pool.Groups["level"].Value, Invariant))} {Used(usage)}");
+        }
+
+        if (at >= 0)
+        {
+            var parts = new List<string>();
+            if (slots.Count > 0)
+            {
+                parts.Add("spell slots used " + string.Join(", ", slots));
+            }
+
+            if (arcana.Count > 0)
+            {
+                parts.Add("Mystic Arcanum " + string.Join(", ", arcana));
+            }
+
+            items.Insert(at, string.Join("; ", parts));
+        }
+
+        return items;
+
+        static string Used(ResourceUsage usage) =>
+            usage.Available > 0 ? $"{Decimal(usage.MeanUsed, 2)} of {usage.Available.ToString(Invariant)}" : Decimal(usage.MeanUsed, 2);
     }
 
-    // The simulator names a slot pool "spell slots (slot:3)" after its key.
-    [System.Text.RegularExpressions.GeneratedRegex(@"^spell slots \(slot:(\d)\)$")]
-    private static partial System.Text.RegularExpressions.Regex SlotPool();
+    // The simulator names a slot pool "spell slots (slot:3)" and a warlock's arcanum "Mystic Arcanum (arcanum:6)" after their keys.
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?:spell slots \((?<kind>slot):(?<level>\d)\)|Mystic Arcanum \((?<kind>arcanum):(?<level>\d)\))$")]
+    private static partial System.Text.RegularExpressions.Regex SpellPool();
 
     private static string Ordinal(int level) => level switch
     {
@@ -479,8 +543,14 @@ internal static partial class SimulationMarkdown
         }
 
         var text = new StringBuilder("### What the simulation leaves out\n\n");
-        text.Append("From the SRD stat blocks as the simulator reads them (rules_get with format \"combatant\" shows one whole):\n");
-        foreach (var block in report.Warnings.Take(MaxWarningBlocks))
+        // Short on purpose (plan D13: the tightest typical result has little room left once every lane's text is in).
+        // rules_get refuses a custom ref, so its pointer goes when every warned block, the "Also warned" ones too, is a custom one (Stage 3 BB9, CA3).
+        var listed = report.Warnings.Take(MaxWarningBlocks).ToList();
+        var pointer = report.Warnings.All(b => CustomStatBlocks.IsCustomRef(b.Ref))
+            ? string.Empty
+            : " (rules_get format \"combatant\" shows one whole)";
+        text.Append(Invariant, $"Per stat block{pointer}:\n");
+        foreach (var block in listed)
         {
             var distinct = block.Warnings.DistinctBy(w => (w.Where, w.Message)).ToList();
             text.Append(Invariant, $"\n**{block.Name}** (`{block.Ref}`, {(block.Side == "party" ? "party" : "enemies")}):\n");
@@ -506,15 +576,20 @@ internal static partial class SimulationMarkdown
     }
 
     private static string Policies(SimulationReport report) =>
-        "### Policies\n\n" + string.Join("\n", report.Policies.Select(p => $"- {p.Name} {p.Value}: {p.Meaning}"));
+        // A row that names something no creature in this fight has is left out (Stage 3 S6); the JSON keeps it.
+        "### Policies\n\n" + string.Join("\n", report.Policies.Where(p => !report.IdlePolicies.Contains(p.Name)).Select(p => $"- {p.Name} {p.Value}: {p.Meaning}"));
 
     private static string Assumptions(SimulationReport report)
     {
         var text = new StringBuilder("### Assumptions\n\n");
         var shown = 0;
-        foreach (var assumption in report.Assumptions)
+        // A general line that says nothing about this fight is left out (plan D13); the report's JSON keeps it.
+        var idle = report.IdleAssumptions.ToHashSet(StringComparer.Ordinal);
+        var assumptions = report.Assumptions.Where(a => !idle.Contains(a)).ToList();
+        foreach (var assumption in assumptions)
         {
-            var line = "- " + assumption + "\n";
+            // A line with a shorter form prints that instead (Stage 3 S6); the JSON keeps the whole line.
+            var line = "- " + (report.ShortAssumptions.TryGetValue(assumption, out var shorter) ? shorter : assumption) + "\n";
             if (shown > 0 && text.Length + line.Length > MaxAssumptionsChars)
             {
                 break;
@@ -524,10 +599,10 @@ internal static partial class SimulationMarkdown
             shown++;
         }
 
-        if (shown < report.Assumptions.Count)
+        if (shown < assumptions.Count)
         {
             text.Append(
-                $"- … and {Plural(report.Assumptions.Count - shown, "more assumption", "more assumptions")} (the party archetypes' own " +
+                $"- … and {Plural(assumptions.Count - shown, "more assumption", "more assumptions")} (the party archetypes' own " +
                 "simplifications, listed last); a fight with fewer distinct archetypes shows them.\n");
         }
 
@@ -537,17 +612,19 @@ internal static partial class SimulationMarkdown
     /// <summary>
     /// The notes: first every line on how the input was read (<see cref="SimulationReport.InputNotes"/>, each "Read as: …",
     /// contract Stage 1 §3.1), never capped, because a model that does not see how its call was read reports the wrong
-    /// fight; then the host's resolution notes in the room <see cref="MaxNotes"/> leaves, with a count of the rest.
+    /// fight; then the run's own notes (<see cref="SimulationReport.RunNotes"/>: the solo note, Stage 2 item 2.7), also never
+    /// capped; then the host's resolution notes in the room <see cref="MaxNotes"/> leaves, with a count of the rest.
     /// </summary>
-    private static string? Notes(IReadOnlyList<string> inputNotes, IReadOnlyList<string> notes)
+    private static string? Notes(IReadOnlyList<string> inputNotes, IReadOnlyList<string> runNotes, IReadOnlyList<string> notes)
     {
-        if (inputNotes.Count == 0 && notes.Count == 0)
+        IReadOnlyList<string> first = [.. inputNotes, .. runNotes];
+        if (first.Count == 0 && notes.Count == 0)
         {
             return null;
         }
 
-        var room = Math.Max(0, MaxNotes - inputNotes.Count);
-        var lines = inputNotes.Concat(notes.Take(room)).Select(n => "- " + n);
+        var room = Math.Max(0, MaxNotes - first.Count);
+        var lines = first.Concat(notes.Take(room)).Select(n => "- " + n);
         var more = notes.Count > room ? $"\n- … and {Plural(notes.Count - room, "more note", "more notes")}." : string.Empty;
         return "### Notes\n\n" + string.Join("\n", lines) + more;
     }

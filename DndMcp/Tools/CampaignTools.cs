@@ -258,7 +258,8 @@ public sealed class CampaignTools
     private string List()
     {
         var campaigns = _campaigns.Store.List();
-        return CampaignMarkdown.List(campaigns, _campaigns.DefaultCampaignId(campaigns), PlayerCharacters(campaigns));
+        return CampaignMarkdown.List(campaigns, _campaigns.DefaultCampaignId(campaigns), PlayerCharacters(campaigns)) +
+               (_campaigns.WriteRefusal is { } refusal ? "\nNote: " + refusal + "\n" : string.Empty);
     }
 
     /// <summary>

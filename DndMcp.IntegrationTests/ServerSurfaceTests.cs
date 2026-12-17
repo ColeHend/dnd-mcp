@@ -145,7 +145,7 @@ public sealed partial class ServerSurfaceTests : IClassFixture<McpServerHarness>
     /// three left at the last release, and then the registry and <c>claude mcp list</c> show a new server under an old
     /// version, which is how an update looks like nothing changed.
     /// </summary>
-    public const string ExpectedVersion = "0.7.1";
+    public const string ExpectedVersion = "0.8.0";
 
     // Claude Code truncates tool descriptions and server instructions here (CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH).
     private const int DescriptionLimit = 2048;
@@ -703,7 +703,7 @@ public sealed partial class ServerSurfaceTests : IClassFixture<McpServerHarness>
     [InlineData("balance_dpr", "build", "target", "levels", "ac_range", "horizon", "rounds", "rest_preset", "encounters_per_day", "short_rests", "rulings")]
     [InlineData("balance_compare", "baseline", "variant", "feature", "target", "levels", "horizon", "rounds", "rest_preset", "encounters_per_day", "short_rests", "rulings")]
     [InlineData("balance_simulate", "party", "enemies", "encounter", "from_state", "campaign", "iterations", "seed", "round_cap", "edition", "surprise",
-        "enemy_hp", "precision", "replay", "policies", "compare", "rulings")]
+        "enemy_hp", "precision", "replay", "policies", "compare", "rulings", "magic_weapons", "antimagic", "custom_monsters")]
     [InlineData("campaign", "action", "campaign", "name", "role", "ruleset", "dm_name", "slug", "settings", "party_name", "my_character", "status",
         "summary_md", "current_location", "current_ingame", "perspective", "reason", "session", "dry_run")]
     [InlineData("campaign_search", "query", "kinds", "statuses", "tags", "perspective", "include_facts", "as_of_session", "limit", "cursor", "campaign")]
@@ -950,18 +950,93 @@ public sealed partial class ServerSurfaceTests : IClassFixture<McpServerHarness>
         var schema = (await GetToolAsync("balance_simulate")).JsonSchema;
         var properties = schema.GetProperty("properties");
 
-        foreach (var untyped in new[] { "enemies", "compare" })
+        foreach (var untyped in new[] { "enemies", "compare", "custom_monsters" })
         {
             Assert.False(properties.GetProperty(untyped).TryGetProperty("properties", out _), untyped);
             Assert.False(properties.GetProperty(untyped).TryGetProperty("type", out _), untyped);
         }
 
         Assert.Contains("same fields as party", properties.GetProperty("enemies").GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.Contains("A non-SRD monster (a mind flayer) is a custom_monsters block named in monster.", properties.GetProperty("enemies").GetProperty("description").GetString(), StringComparison.Ordinal);
         Assert.Contains("attacks, modifiers", properties.GetProperty("compare").GetProperty("description").GetString(), StringComparison.Ordinal);
         // party and enemies are optional since an encounter can give the sides (contract §15 H2): with nothing required the
         // SDK publishes no required key at all, and the tool refuses a call with neither ("give party and enemies, or encounter").
         Assert.False(schema.TryGetProperty("required", out _), "balance_simulate publishes a required list.");
-        Assert.True(schema.GetRawText().Length < 24_000, $"balance_simulate's input schema is {schema.GetRawText().Length} characters.");
+        // Stage 3 S1 (the user's decision S3-D1): the 24,000 budget is measured on the schema as a client reads it. The old
+        // measure counted each quote in a description as 6 characters (\u0022) where the model reads 1; the pin was always
+        // about what a client loads. The escaped text is still held under 32,000 for every tool
+        // (ToolInputSchema_EveryTool_StaysUnderTheSchemaBudget).
+        var decoded = DecodedLength(schema);
+        Assert.True(decoded < 24_000,
+            $"balance_simulate's input schema is {decoded} characters as a client reads it (decoded; the escaped text is {schema.GetRawText().Length}); the budget is 24,000.");
+    }
+
+    /// <summary>
+    /// The characters of <paramref name="element"/> written compactly with the escapes a client's decoder removes left
+    /// out: what Python's <c>json.dumps(schema, separators=(',', ':'), ensure_ascii=False)</c> counts. The relaxed encoder
+    /// writes a quote as <c>\"</c> and leaves the rest of the text (<c>&lt;</c>, <c>&amp;</c>, <c>+</c>, non-ASCII) as it is.
+    /// <c>SimulateStage3SurfaceTests</c> proves it equals an independent count.
+    /// </summary>
+    internal static int DecodedLength(JsonElement element)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            element.WriteTo(writer);
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray()).Length;
+    }
+
+    [Fact]
+    public async Task BalanceSimulate_CustomMonsters_IsPublishedUntypedWithItsShapesInTheDescription()
+    {
+        // custom_monsters (Stage 3, 3.1) is published untyped like antimagic (CheckedAsAttribute): a typed copy of the stat
+        // block shapes would pass the schema budget. Its description is the only place a model learns the shapes, so it
+        // names the members a first call needs and shows each nested shape inline; the tool description gives it one line.
+        var tool = await GetToolAsync("balance_simulate");
+        var properties = tool.JsonSchema.GetProperty("properties");
+        var customMonsters = properties.GetProperty("custom_monsters");
+
+        Assert.False(customMonsters.TryGetProperty("properties", out _));
+        Assert.False(customMonsters.TryGetProperty("type", out _));
+        var description = customMonsters.GetProperty("description").GetString()!;
+        foreach (var member in new[] { "based_on", "cr", "traits [\"magic_resistance\", \"ignores_fields\", ...] (a list of words)", "ends (save, escape, rounds, start_of_turn, end_of_turn, fight)", "absorbs_spells", "multiattack", "actions",
+                                       "recharge", "legendary_resistance", "not_modelled", "abilities {", "multiattack [{", "save {ability, dc" })
+        {
+            Assert.Contains(member, description, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("\n- custom_monsters: homebrew stat blocks for monster entries.\n", tool.Description, StringComparison.Ordinal);
+
+        // features (3.3) is described on party's items and, like cr on an encounter monster, has no type of its own.
+        var features = properties.GetProperty("party").GetProperty("items").GetProperty("properties").GetProperty("features");
+        Assert.False(features.TryGetProperty("type", out _));
+        Assert.Contains("each as compare's feature", features.GetProperty("description").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task BalanceSimulate_Antimagic_IsPublishedUntypedWithItsShapeInTheDescription()
+    {
+        // antimagic (Stage 2 lane ANTI, S2-D5) is published untyped like compare (CheckedAsAttribute): its fields and objects
+        // would add schema the budget does not need, and the argument guard checks the value against AntimagicSpec. Its
+        // description is the only place a model learns the shape, so it names every member, and the trap: a build's save
+        // effect left at the default "magical" counts as a spell in a field. The tool description gives it one line.
+        var tool = await GetToolAsync("balance_simulate");
+        var antimagic = tool.JsonSchema.GetProperty("properties").GetProperty("antimagic");
+
+        Assert.False(antimagic.TryGetProperty("properties", out _));
+        Assert.False(antimagic.TryGetProperty("type", out _));
+        var description = antimagic.GetProperty("description").GetString()!;
+        foreach (var member in new[] { "\"fields\"", "\"creatures\"", "kind \"check\"", "\"full\"", "carried_by", "object", "side", "position", "ac", "hp",
+                                       "immune", "burst {dice, type, save, dc}", "an inert thing the other side attacks", "covers \"all\"", "converge", "ignores_fields", "hits_end_concentration", "absorbs_spells",
+                                       "max_level", "temp_hp", "a failure spends the slot" })
+        {
+            Assert.Contains(member, description, StringComparison.Ordinal);
+        }
+
+        Assert.EndsWith("A build's save_effect counts as a spell in a field unless \"magical\": false.", description, StringComparison.Ordinal);
+        Assert.Contains("\n- antimagic: anti-magic fields (DC check or no magic) and creature traits.\n", tool.Description, StringComparison.Ordinal);
     }
 
     [Fact]

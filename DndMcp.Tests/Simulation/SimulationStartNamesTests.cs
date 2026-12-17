@@ -1,5 +1,6 @@
 using DndMcp.Domain.Core;
 using DndMcp.Domain.Simulation;
+using DndMcp.Domain.Simulation.Archetypes;
 using DndMcp.Tests.Srd.Combatants;
 using Xunit;
 
@@ -101,16 +102,24 @@ public sealed class SimulationStartNamesTests
 
     private static readonly SimulationCombatant Cleric2014 = new(new CombatantSpec { Archetype = "cleric", Level = 5, Edition = "2014" });
 
+    /// <summary>
+    /// The 2014 level 5 cleric archetype's DSL build as a build entry: no slot plan, so a live state's unavailable spells
+    /// are what keeps it from casting them (review CR03). Since Stage 2 (WIRE) an archetype's plan pays for its spells from
+    /// slot pools instead, so the CR03 path is tried on a build, as a sheet with a sim_profile reaches it.
+    /// </summary>
+    private static SimulationCombatant DslBuild(string archetype, int hp) =>
+        new(new CombatantSpec { Name = char.ToUpperInvariant(archetype[0]) + archetype[1..], Build = ArchetypeCatalog.Build(archetype, 5, "2014").Build, Hp = hp, Ac = 16 });
+
     [Fact]
     public void Match_ABuildsModifierOrAttackByItsLabel_CanBeUnavailable_AResourcesFreshUsesAreSaid()
     {
-        // CR03/CR04: the tracker's loader asks which once-a-fight spells the build has at its level (a modifier, or an
-        // attack such as Spiritual Weapon) and how many uses a slot-funded modifier has fresh, before it shares the slots.
-        var match = SimulationStartNames.Match(Cleric2014, ["Spirit Guardians", "spiritual weapon", "Healing Word", "Fireball"]);
+        // CR03/CR04: the tracker's loader asks which spells the build has at its level (a modifier, or an attack such as
+        // Spiritual Weapon) and how many uses each pool has fresh. Since Stage 2 (WIRE X5) an archetype's slot plan pays for
+        // its spells, so they have no uses of their own: the fresh uses are its slot pools.
+        var match = SimulationStartNames.Match(Cleric2014, ["Spirit Guardians", "spiritual weapon", "Healing Word", "Fireball", "slot:1", "slot:3"]);
 
         Assert.Equal(["Spirit Guardians", "spiritual weapon", "Healing Word"], match.Unavailable);
-        Assert.Equal(4, Assert.Single(match.FreshUses, p => p.Key == "Healing Word").Value);
-        Assert.Single(match.FreshUses);
+        Assert.Equal([new KeyValuePair<string, int>("slot:1", 4), new KeyValuePair<string, int>("slot:3", 2)], match.FreshUses.OrderBy(p => p.Key));
         Assert.Equal(["Fireball"], match.Unmatched);
     }
 
@@ -118,8 +127,9 @@ public sealed class SimulationStartNamesTests
     public void Run_AnUnavailableSpell_IsNeverCast_AnUnknownNameIsAnAssumption_ABlankOneIsRefused()
     {
         // CR03: Spirit Guardians (a setup) and Spiritual Weapon (a Bonus Action attack) with no slot left are never used.
-        static SimulationReport RunWith(IReadOnlyList<string> unavailable) =>
-            Simulator.Run(SimKit.Spec([Cleric2014 with { Start = new CombatantStart { Unavailable = unavailable } }], [Ogre], iterations: 200), 3);
+        var cleric = DslBuild("cleric", 38);
+        SimulationReport RunWith(IReadOnlyList<string> unavailable) =>
+            Simulator.Run(SimKit.Spec([cleric with { Start = new CombatantStart { Unavailable = unavailable } }], [Ogre], iterations: 200), 3);
 
         var full = RunWith([]);
         var guardiansOnly = RunWith(["Spirit Guardians"]);
@@ -139,7 +149,7 @@ public sealed class SimulationStartNamesTests
     {
         // CR03: Call Lightning held at the resume calls a bolt every turn; with no slot left, a broken concentration ends it
         // for the fight, where with a slot left it is cast again.
-        var druid = new SimulationCombatant(new CombatantSpec { Archetype = "druid", Level = 5, Edition = "2014" });
+        var druid = DslBuild("druid", 38);
         static SimulationReport RunWith(SimulationCombatant druid, IReadOnlyList<string> unavailable) =>
             Simulator.Run(SimKit.Spec([druid with { Start = new CombatantStart { Concentration = "Call Lightning", Unavailable = unavailable } }], [Ogre, Ogre], iterations: 300), 5);
 

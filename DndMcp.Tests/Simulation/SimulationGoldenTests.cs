@@ -23,6 +23,20 @@ namespace DndMcp.Tests.Simulation;
 /// </summary>
 public sealed class SimulationGoldenTests
 {
+    // Stage 3, srd-2014 and srd-2024, settled once by FEAT-PIN P1: each lane's share of the move (the hashes are of whole reports,
+    // so a share is the lane's own re-take, in order; the values are 2014 / 2024 from the 0.7.2 hashes BDD89763 / E596DCCC):
+    //   FEAT-N (monster reading F1-F3, F5, F7, F8):  0EA2279A / 4660AA76 (35 and 24 fewer not_modelled warnings, 21 and 13 more approximated);
+    //   FEAT-S (spells F4, Counterspell F6; its own content/overrides): 5E4D2E20 / C48F2671, on top of N;
+    //   FEAT-E (the engine for F1-F3, F5, F7): none alone (no normalizer emitted its features until N), it moves these hashes only with N's data;
+    //   the wave 1 merge's follow-up fix (a charge's follow-up valued with the charge spent): FCEECA98 / 8E234767 with the merged data;
+    //   FEAT-PIN Q1-Q3 (save-kind drains simulated: 2024 wight, vampire forms and spawn, both succubi; a monster recasts a concentration
+    //   spell that holds nothing; Fear, Dominate and Power Word Stun valued by their expected length, so the 2014 lich casts Power Word Stun):
+    //   BAFD1515 / 649C20D4, the hashes below;
+    //   FEAT-PIN P1: no move (the gap classifier reads only the caveat, which is not serialized; the combatant view is not a simulation input);
+    //   FEAT-PIN after-check fixes FP2 (Dominate valued by a save once a round, not its 10 rounds) and FP7 (no drain on a dead target): 8197032C / EA14A6E5, the hashes below.
+    //   (FP1, a carried concentration field, touches no SRD fight: the srd scenarios carry no antimagic.)
+    // The other scenarios use hand-made stat blocks and did not move. Warning counts, 2014 / 2024, before -> after the whole stage:
+    // not_modelled 211 -> 176 / 180 -> 125, approximated 96 -> 123 / 116 -> 144 (MonsterNormalizerCoverageTests).
     /// <summary>
     /// The hashes taken on the stage-1 base (before seeding), per scenario. Re-taken in Stage 1 (0.7.1, 1.4) for text only:
     /// the reports' assumption lines and one policy meaning were worded shorter to pay for the header's new lines; with
@@ -30,16 +44,35 @@ public sealed class SimulationGoldenTests
     /// srd-2024 also moved for lane M's monster fixes (1.10), which remove stat-block warnings the reports carry: the
     /// merged reports equal the base's but for lane M's Warnings and lane S's Assumptions and Policies (checked report by
     /// report at the Stage 1 merge; empty InputNotes are left out of the JSON).
+    /// <para>
+    /// <b>Stage 2 (0.7.2), the final re-baseline (lane CAL, C4).</b> Only dragon and archetypes moved, because only they
+    /// fight party archetypes (dragon's level 15 fighter, cleric, wizard and barbarian are archetypes, so five goldens are
+    /// archetype-free, not six). Every Stage 2 mechanic is archetype-only, reached through internal traits (S2-D3), and
+    /// the five others are byte-identical to 0.7.1 (stage2-base). What moved them, by lane: MARTIAL (Reckless Attack, Brutal
+    /// Strike, Uncanny Dodge, Evasion, Indomitable, Rage's gating); WIRE, which switched on the casters' slot plans (new
+    /// routine and SharedRules text and new fights) built on SLOTS' slot pools, upcasting, Shield and one-slot rules and
+    /// SPELLS' tables, neither of which moved a hash alone; FORM's Wild Shape (archetypes only: dragon has no druid); ALLY Bless,
+    /// Bardic Inspiration and Aura of Protection (archetypes only: dragon has no bard, paladin or cleric below 5); ANTI
+    /// archetype Counterspell (text alone here: neither fight has an enemy spellcaster); POLISH heals before setups when an
+    /// ally is dying (dragon's cleric), Bless targets by attack-roll damage and the level 1-4 routine text (archetypes).
+    /// Each lane re-took the two hashes in turn and explained them in its report; the values below are the stage2-w2c tree's,
+    /// which CAL's own work (calibration tests, the many-enemies caveat threshold, the version) leaves unchanged: caveats
+    /// are not serialized.
+    /// </para>
+    /// <para>
+    /// <b>Stage 3 (DEFLECT, S3-D4).</b> Only archetypes moved (four monks at 1, 5, 11 and 17): the monk's routine and
+    /// "Not modelled" note changed text (serialized Assumptions) and from level 3 it fights with Deflect Attacks / Deflect Missiles.
+    /// </para>
     /// </summary>
     private static readonly Dictionary<string, string> Golden = new(StringComparer.Ordinal)
     {
         ["skirmish"] = "AB74CCCAD22EA45BDE638EEC9C45E50D7339130C39866192CA732231534AC0CE",
-        ["dragon"] = "9AA9521D7B7B92E1A6B5142FC55C0CCB043B6E3294779E2AC0AFD62921984A51",
+        ["dragon"] = "9C247335C54AE45FA6689C5198456B7C4B99352626EAC75EFB0E012735F39133",
         ["compare"] = "A8AE39F4F1549A7C0AC135E178BA33E89640860E23B5E9D5B29E9A67B3D96CEA",
         ["surprise-precision"] = "AB3ED39DACB12AF82FBC77B1CB95E1F3D72C89184F66600927573DFC37FDF98B",
-        ["archetypes"] = "E7FCEC7AE688AD5D67B944B933F48353D20F6535FCE8B0E1DFC22C289D7B7ABC",
-        ["srd-2014"] = "BDD89763CC9FDED4E36762B04BE565BCF734A21B425D4C7C0874235BEF2A1934",
-        ["srd-2024"] = "E596DCCC5760687557F4DF8F05887F461B5D5DF417F9B3DB754091E2944C713D",
+        ["archetypes"] = "3FD3E78B76FAE2D89523C448E4B1F1C1FC32537E9DB7E3F67B8887762DE5A791",
+        ["srd-2014"] = "8197032C57543FCADD01F788DFC527320739388B4F4AD3482F31E67456A26241",
+        ["srd-2024"] = "EA14A6E570CE0C6A726CF244D0C83780425007E9A294E54520723488843E3CEA",
     };
 
     public static IEnumerable<object[]> Scenarios() => Golden.Keys.Select(k => new object[] { k });

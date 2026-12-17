@@ -59,6 +59,69 @@ public sealed class SrdIndexNameLookupTests : IClassFixture<SrdIndexFixture>
         Assert.Equal(expected, SrdIndex.WithoutArticleOrKindWord(name));
     }
 
+    // Stage 2 HOST (b): which looser spellings a reader of one kind may try. A kind word for another kind is never dropped.
+    [Theory]
+    [InlineData("ogres spell", "monster", "")]
+    [InlineData("ogres monster", "monster", "ogres")]
+    [InlineData("the ogres stat block", "monster", "ogres stat block|ogres|the ogres")]
+    [InlineData("the Rust Monster", "monster", "rust monster|rust|the rust")]
+    [InlineData("the Ogres", "monster", "ogres")]
+    [InlineData("Ogres", "monster", "")]
+    [InlineData("the Fireball spell", "monster", "fireball spell")]
+    [InlineData("the Fireball spell", "spell", "fireball spell|fireball|the fireball")]
+    public void LooseCores_DropsOnlyAKindWordThatMeansTheKind(string name, string kind, string expected)
+    {
+        Assert.Equal(expected, string.Join('|', SrdIndex.LooseCores(name, kind)));
+    }
+
+    // Stage 2 HOST (c): a monster whose own name ends in a kind word is found behind an article. 2014 5e-SRD-Monsters.json
+    // "rust-monster" and "animated-armor"; the dropped-kind-word reading ("rust", "animated") never fits them.
+    [Theory]
+    [InlineData("the Rust Monster", "2014", "2014/monster/rust-monster")]
+    [InlineData("the Animated Armor", "2014", "2014/monster/animated-armor")]
+    [InlineData("a rust monster", "2014", "2014/monster/rust-monster")]
+    public void FindByName_ArticleBeforeANameWithAKindWord_IsALooseMatchOfTheWholeName(string name, string edition, string expected)
+    {
+        var lookup = _index.FindByName(name, edition);
+
+        Assert.Equal(expected, lookup.Best?.Document.Ref.ToString());
+        Assert.True(lookup.LooseMatch);
+    }
+
+    // The same lookup for the names the article-only form must not disturb: a kind word still says which kind is meant, and
+    // a kind that does not fit is still a miss.
+    [Theory]
+    [InlineData("the Shield armor", "2024", "2024/equipment/shield")]
+    [InlineData("the Fireball spell", "2024", "2024/spell/fireball")]
+    public void FindByName_ArticleAndKindWord_StillReadsTheKindWord(string name, string edition, string expected)
+    {
+        Assert.Equal(expected, _index.FindByName(name, edition).Best?.Document.Ref.ToString());
+    }
+
+    // The article-only form is tried after today's forms, so names that already resolved keep their document. Found by the
+    // HOST check: with the article-only form first, each of these moved to the glossary entry or the level 6 improvement.
+    [Theory]
+    [InlineData("the Finesse weapon property", "2024", "2024/weapon-property/finesse")]
+    [InlineData("the Heavy weapon property", "2024", "2024/weapon-property/heavy")]
+    [InlineData("the Cleave mastery property", "2024", "2024/weapon-mastery/cleave")]
+    [InlineData("the Topple mastery property", "2024", "2024/weapon-mastery/topple")]
+    [InlineData("the Bard College feature", "2014", "2014/feature/bard-college")]
+    [InlineData("the Divine Domain feature", "2014", "2014/feature/divine-domain")]
+    [InlineData("the Sacred Oath feature", "2014", "2014/feature/sacred-oath")]
+    public void FindByName_ArticleAndKindWord_KeepsTheDocumentItAlreadyResolvedTo(string name, string edition, string expected)
+    {
+        Assert.Equal(expected, _index.FindByName(name, edition).Best?.Document.Ref.ToString());
+    }
+
+    [Fact]
+    public void FindByName_TheToughFeat_StillIsNotTheToughMonster()
+    {
+        var lookup = _index.FindByName("the Tough feat", "2024");
+
+        Assert.Empty(lookup.Matches);
+        Assert.False(lookup.LooseMatch);
+    }
+
     // The brief's example: the weapon property by its own name first, the glossary entry by its bare-name alias after.
     [Fact]
     public void FindByName_Finesse2024_IsTheWeaponPropertyThenTheGlossaryEntry()

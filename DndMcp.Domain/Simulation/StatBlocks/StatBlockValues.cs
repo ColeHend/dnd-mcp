@@ -53,7 +53,14 @@ public static class StatBlockValues
         /// </summary>
         public const string NotModelled = "not_modelled";
 
-        public static readonly IReadOnlyList<string> All = [Attack, Save, AutoHit, Heal, Parry, UseActions, NotModelled];
+        /// <summary>
+        /// A reaction that tries to stop a spell another creature is casting (Counterspell). Only meaningful in
+        /// <see cref="StatBlock.Reactions"/>; <see cref="StatBlockAction.CounterDc"/> and <see cref="StatBlockAction.CounterCheckBonus"/>
+        /// carry the numbers the edition's rule needs.
+        /// </summary>
+        public const string Counter = "counter";
+
+        public static readonly IReadOnlyList<string> All = [Attack, Save, AutoHit, Heal, Parry, UseActions, NotModelled, Counter];
     }
 
     /// <summary>Which of the stat block's lists an action came from (<see cref="StatBlockAction.Slot"/>).</summary>
@@ -249,7 +256,10 @@ public static class StatBlockValues
         /// <summary>A condition with no save ("the target is grappled (escape DC 13)"), optionally limited by size.</summary>
         public const string Condition = "condition";
 
-        public static readonly IReadOnlyList<string> All = [Damage, Save, Condition];
+        /// <summary>The target's hit point maximum drops by the damage taken (<see cref="ActionEffect.DrainType"/> names the damage type).</summary>
+        public const string MaxHpReduction = "max_hp_reduction";
+
+        public static readonly IReadOnlyList<string> All = [Damage, Save, Condition, MaxHpReduction];
     }
 
     /// <summary>
@@ -316,11 +326,33 @@ public static class StatBlockValues
         /// <summary>Changes a fight but is not simulated: carries a <see cref="NormalizationWarning"/> naming it.</summary>
         public const string NotModelled = "not_modelled";
 
+        /// <summary>A custom block's trait: its spells ignore the fields (zones) of the antimagic input. Compiled to nothing here.</summary>
+        public const string IgnoresFields = "ignores_fields";
+
+        /// <summary>A custom block's trait: its hits end a target's concentration. Compiled to nothing here.</summary>
+        public const string HitsEndConcentration = "hits_end_concentration";
+
+        /// <summary>A custom block's trait: it absorbs spells up to <see cref="StatBlockTrait.MaxLevel"/>. Compiled to nothing here.</summary>
+        public const string AbsorbsSpells = "absorbs_spells";
+
+        /// <summary>Damage of the types in <see cref="StatBlockTrait.DamageTypes"/> heals it instead of harming it (iron golem Fire Absorption).</summary>
+        public const string AbsorbDamage = "absorb_damage";
+
+        /// <summary>Spells of level <see cref="StatBlockTrait.Amount"/> or lower do not affect it.</summary>
+        public const string SpellImmunity = "spell_immunity";
+
+        /// <summary>It succeeds on every save against a spell or magical effect, and spell attack rolls miss it.</summary>
+        public const string GreaterMagicResistance = "greater_magic_resistance";
+
+        /// <summary>Its first turn's attack carries a charge rider (<see cref="ActionEffect.Charge"/>).</summary>
+        public const string Charge = "charge";
+
         public static readonly IReadOnlyList<string> All =
         [
             MagicResistance, PackTactics, LegendaryResistance, Regeneration, UndeadFortitude, Relentless, Evasion, SneakAttack,
             MartialAdvantage, BloodFrenzy, AdvantageWhileBloodied, Reckless, MagicWeapons, RetaliationDamage, AuraDamage,
-            DeathBurst, NoCombatEffect, NotModelled,
+            DeathBurst, NoCombatEffect, NotModelled, IgnoresFields, HitsEndConcentration, AbsorbsSpells, AbsorbDamage,
+            SpellImmunity, GreaterMagicResistance, Charge,
         ];
     }
 

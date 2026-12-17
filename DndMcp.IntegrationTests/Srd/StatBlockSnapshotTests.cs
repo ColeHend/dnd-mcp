@@ -31,9 +31,9 @@ public sealed class StatBlockSnapshotTests : IClassFixture<McpServerHarness>
     /// The largest snapshot today (measured): a visible diff when the normalizer or the data changes it. 13,342 since Whirlwind
     /// of Sand's note reads "…in one step; there is no grid" rather than nesting "(no grid)" in its parentheses (review n4).
     /// </summary>
-    private const string LargestRef = "2014/monster/mummy-lord";
+    private const string LargestRef = "2014/monster/lich";
 
-    private const int LargestChars = 13_342;
+    private const int LargestChars = 14_529;
 
     private readonly StatBlockService _service;
 

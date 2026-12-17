@@ -8,14 +8,14 @@ holds each entry to that text.
 
 ## Format
 
-An object keyed by spell index. Fields (all optional): `kind` (`attack` | `save` | `auto_hit` | `heal` | `parry`),
+An object keyed by spell index. Fields (all optional): `kind` (`attack` | `save` | `auto_hit` | `heal` | `parry` | `counter`),
 `attack` (`melee` | `ranged`), `save` (ability key), `on_success` (`half` | `none`), `damage` and `upcast`
 (`[{"dice", "type"}]`, at the spell's level and per slot level above), `damage_adds_modifier`, `cantrip`
 (`dice` | `beams`), `targets` / `upcast_targets`, `area` / `no_area`, `condition`
-(`{"condition", "duration", "rounds"?}` in the stat block vocabulary), `heal` / `heal_modifier` / `upcast_heal`,
-`ac_bonus`, `kill_at_or_below_hp` (a target with at most that many hit points dies outright), `approximation` (how a
+(`{"condition", "duration", "rounds"?, "ends_on_damage"?, "loses_turns"?, "save_on_damage"?}` in the stat block vocabulary), `heal` / `heal_modifier` / `upcast_heal`,
+`ac_bonus`, `kill_at_or_below_hp` (a target with at most that many hit points dies outright), `save_advantage` (the target has Advantage on the first save), `condition_at_or_below_hp` (a target with at most that many hit points gets the condition; Power Word Stun), `approximation` (how a
 lingering effect is simplified: an `approximated` warning on every caster) and `note`. Counts and sizes are range
-checked at load (targets 1–20, upcast targets 0–10, area size 1–1000, AC bonus 1–10, kill threshold 1–1000).
+checked at load (targets 1–20, upcast targets 0–10, area size 1–1000, AC bonus 1–10, kill threshold 1–1000, condition threshold 1–1000).
 
 ## What is here
 
@@ -35,3 +35,14 @@ checked at load (targets 1–20, upcast targets 0–10, area size 1–1000, AC b
 
 Which spells have no combat effect or are not modelled is a judgment, not a fact of the text: that catalogue is code
 (`SpellNormalizer.NoCombatEffect` / `NotModelled`), pinned by `SpellCatalogueTests`.
+
+## Monster control spells and Counterspell (Stage 3)
+
+Command, Fear, Charm Person, Dominate Person, Dominate Monster, Power Word Stun and Counterspell, so the stat blocks
+that cast them simulate the cast. New fields: `save_advantage` (Charm Person and Dominate: "Advantage on the save if you or
+your allies are fighting it"; it applies to the first save only), `condition_at_or_below_hp` (Power Word Stun: "If the target
+has 150 hit points or fewer, it is stunned"), and on a condition `ends_on_damage` (Charm Person; Sleep), `loses_turns` (the
+holder skips its turns without being Incapacitated: Command, Fear, Dominate) and `save_on_damage` (Dominate: a new save each
+time it takes damage). `kind` `counter` is Counterspell, which the engine resolves from the caster's own numbers. The
+approximations say what is simplified: Command is Grovel, Fear does not make the creature flee, a dominated creature is not
+turned against its allies.

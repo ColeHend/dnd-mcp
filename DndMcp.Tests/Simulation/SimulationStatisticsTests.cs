@@ -101,4 +101,25 @@ public sealed class SimulationStatisticsTests(ITestOutputHelper output)
         output.WriteLine($"4 fighters vs 3 ogres × {report.Iterations:N0}: {watch.Elapsed.TotalMilliseconds:0} ms ({report.Iterations / watch.Elapsed.TotalSeconds:N0} fights/s)");
         Assert.True(watch.Elapsed.TotalSeconds < 2, $"{watch.Elapsed.TotalSeconds:0.00} s");
     }
+
+    [Fact]
+    public void Speed_Typical4v3Times10000WithSensitivity_TakesUnderFourSeconds()
+    {
+        // Stage 2 item 2.8: the tool runs every fight a second time with the enemies on the other policy, so a typical
+        // call does twice the work; it must still come back in a few seconds.
+        var spec = new SimulationSpec
+        {
+            Party = [SimKit.Pc(SimKit.Fighter2024, hp: 44, ac: 18, name: "Fighter", count: 4)],
+            Enemies = [SimKit.Monster(TestStatBlocks.Ogre, count: 3)],
+            Iterations = 10_000,
+            Sensitivity = true,
+        };
+        Simulator.Run(spec, 1); // warm-up (JIT)
+        var watch = Stopwatch.StartNew();
+        var report = Simulator.Run(spec, 2);
+        watch.Stop();
+        output.WriteLine($"4 fighters vs 3 ogres × {report.Iterations:N0} with the sensitivity pass: {watch.Elapsed.TotalMilliseconds:0} ms");
+        Assert.Equal(report.Iterations, report.Sensitivity!.Fights);
+        Assert.True(watch.Elapsed.TotalSeconds < 4, $"{watch.Elapsed.TotalSeconds:0.00} s");
+    }
 }

@@ -150,6 +150,18 @@ internal sealed class ConditionTemplate
     /// <summary>Damage at the start of each of the target's turns while it lasts.</summary>
     public RollPart[] Ongoing { get; init; } = [];
 
+    /// <summary>Stage 3: the condition ends when its holder takes damage (<see cref="ConditionEffect.EndsOnDamage"/>).</summary>
+    public bool EndsOnDamage { get; init; }
+
+    /// <summary>
+    /// Stage 3: while a creature holds this condition it skips its turns, without being Incapacitated
+    /// (<see cref="ConditionEffect.LosesTurns"/>). Kept as a count on <see cref="Creature.TurnsLost"/>.
+    /// </summary>
+    public bool LosesTurns { get; init; }
+
+    /// <summary>Stage 3: its holder repeats <see cref="SaveAbility"/> against <see cref="SaveDc"/> each time it takes damage.</summary>
+    public bool SaveOnDamage { get; init; }
+
     /// <summary>A stat block condition and its extra conditions (imposed together), each compiled; nulls dropped.</summary>
     public static ConditionTemplate[] FromAll(ConditionEffect? main, IEnumerable<ConditionEffect> extra, SaveSpec? imposingSave, bool magical) =>
         new[] { main }.Concat(extra).Select(e => From(e, imposingSave, magical)).Where(t => t is not null).Select(t => t!).ToArray();
@@ -171,7 +183,8 @@ internal sealed class ConditionTemplate
             return null;
         }
 
-        var duration = condition == Cond.Prone
+        var losesTurns = effect.LosesTurns == true;
+        var duration = condition == Cond.Prone && !losesTurns
             ? DurationKind.UntilStands
             : effect.Duration switch
             {
@@ -186,6 +199,7 @@ internal sealed class ConditionTemplate
                 _ => DurationKind.Fight,
             };
         var save = effect.SaveEnds ?? imposingSave;
+        var saveOnDamage = effect.SaveOnDamage == true && save is not null;
         if (duration == DurationKind.SaveEnds && save is null)
         {
             duration = effect.Rounds is > 0 ? DurationKind.Rounds : DurationKind.Fight;
@@ -202,10 +216,13 @@ internal sealed class ConditionTemplate
             Duration = duration,
             Rounds = effect.Rounds ?? (duration == DurationKind.Rounds ? 10 : 0),
             EscapeDc = effect.EscapeDc ?? 0,
-            SaveAbility = duration == DurationKind.SaveEnds ? save!.Ability : null,
-            SaveDc = duration == DurationKind.SaveEnds ? save!.Dc : 0,
+            SaveAbility = duration == DurationKind.SaveEnds || saveOnDamage ? save!.Ability : null,
+            SaveDc = duration == DurationKind.SaveEnds || saveOnDamage ? save!.Dc : 0,
             SaveMagical = magical,
             Ongoing = RollPart.From(effect.OngoingDamage),
+            EndsOnDamage = effect.EndsOnDamage == true,
+            LosesTurns = losesTurns,
+            SaveOnDamage = saveOnDamage,
         };
     }
 

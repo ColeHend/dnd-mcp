@@ -1,0 +1,2786 @@
+{
+  "B1/L1-Low-solo": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 7.8,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 1.12
+  },
+  "B1/L1-Low-group": {
+    "win": 99.99,
+    "defeat": 0.01,
+    "dies_or_dying": 6.8,
+    "win_ff": 99.95,
+    "defeat_ff": 0.05,
+    "rounds": 2.39
+  },
+  "B1/L1-Low-swarm": {
+    "win": 74.56,
+    "defeat": 25.44,
+    "dies_or_dying": 57.66,
+    "win_ff": 57.47,
+    "defeat_ff": 42.53,
+    "rounds": 4.79
+  },
+  "B1/L1-Moderate-solo": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 7.8,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 1.12
+  },
+  "B1/L1-Moderate-group": {
+    "win": 98.97,
+    "defeat": 1.03,
+    "dies_or_dying": 21.26,
+    "win_ff": 96.7,
+    "defeat_ff": 3.3,
+    "rounds": 3.68
+  },
+  "B1/L1-Moderate-swarm": {
+    "win": 8.14,
+    "defeat": 91.86,
+    "dies_or_dying": 97.17,
+    "win_ff": 2.64,
+    "defeat_ff": 97.36,
+    "rounds": 4.01
+  },
+  "B1/L1-High-solo": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 7.8,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 1.12
+  },
+  "B1/L1-High-group": {
+    "win": 87.84,
+    "defeat": 12.16,
+    "dies_or_dying": 47.92,
+    "win_ff": 73.46,
+    "defeat_ff": 26.53,
+    "rounds": 5.5
+  },
+  "B1/L1-High-swarm": {
+    "win": 0.04,
+    "defeat": 99.96,
+    "dies_or_dying": 99.98,
+    "win_ff": 0.01,
+    "defeat_ff": 99.99,
+    "rounds": 2.54
+  },
+  "B1/L3-Low-solo": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 1.9,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 1.98
+  },
+  "B1/L3-Low-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 3.78,
+    "win_ff": 99.98,
+    "defeat_ff": 0.02,
+    "rounds": 2.37
+  },
+  "B1/L3-Low-swarm": {
+    "win": 96.01,
+    "defeat": 3.99,
+    "dies_or_dying": 28.35,
+    "win_ff": 89.07,
+    "defeat_ff": 10.93,
+    "rounds": 3.85
+  },
+  "B1/L3-Moderate-solo": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 10.24,
+    "win_ff": 99.97,
+    "defeat_ff": 0.03,
+    "rounds": 1.61
+  },
+  "B1/L3-Moderate-group": {
+    "win": 99.84,
+    "defeat": 0.16,
+    "dies_or_dying": 10.87,
+    "win_ff": 99.6,
+    "defeat_ff": 0.4,
+    "rounds": 3.14
+  },
+  "B1/L3-Moderate-swarm": {
+    "win": 21.65,
+    "defeat": 78.35,
+    "dies_or_dying": 89.32,
+    "win_ff": 8.57,
+    "defeat_ff": 91.43,
+    "rounds": 4.87
+  },
+  "B1/L3-High-solo": {
+    "win": 99.94,
+    "defeat": 0.06,
+    "dies_or_dying": 18.1,
+    "win_ff": 99.41,
+    "defeat_ff": 0.59,
+    "rounds": 2.12
+  },
+  "B1/L3-High-group": {
+    "win": 18.66,
+    "defeat": 81.34,
+    "dies_or_dying": 90.65,
+    "win_ff": 7.28,
+    "defeat_ff": 92.71,
+    "rounds": 5.79
+  },
+  "B1/L3-High-swarm": {
+    "win": 0,
+    "defeat": 100,
+    "dies_or_dying": 100,
+    "win_ff": 0,
+    "defeat_ff": 100,
+    "rounds": 2.06
+  },
+  "B1/L5-Low-solo": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 2.87,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 1.63
+  },
+  "B1/L5-Low-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 1.34,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.27
+  },
+  "B1/L5-Low-swarm": {
+    "win": 94.58,
+    "defeat": 5.41,
+    "dies_or_dying": 19.66,
+    "win_ff": 69.73,
+    "defeat_ff": 30.25,
+    "rounds": 5.96
+  },
+  "B1/L5-Moderate-solo": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 12.35,
+    "win_ff": 99.94,
+    "defeat_ff": 0.06,
+    "rounds": 2.08
+  },
+  "B1/L5-Moderate-group": {
+    "win": 99.81,
+    "defeat": 0.19,
+    "dies_or_dying": 8.89,
+    "win_ff": 99.17,
+    "defeat_ff": 0.83,
+    "rounds": 3.27
+  },
+  "B1/L5-Moderate-swarm": {
+    "win": 2.3,
+    "defeat": 97.68,
+    "dies_or_dying": 98.47,
+    "win_ff": 0.01,
+    "defeat_ff": 99.99,
+    "rounds": 5.33
+  },
+  "B1/L5-High-solo": {
+    "win": 99.88,
+    "defeat": 0.12,
+    "dies_or_dying": 18.09,
+    "win_ff": 99.52,
+    "defeat_ff": 0.48,
+    "rounds": 2.17
+  },
+  "B1/L5-High-group": {
+    "win": 69.24,
+    "defeat": 30.76,
+    "dies_or_dying": 53.8,
+    "win_ff": 33.62,
+    "defeat_ff": 66.38,
+    "rounds": 5.76
+  },
+  "B1/L5-High-swarm": {
+    "win": 0.01,
+    "defeat": 99.99,
+    "dies_or_dying": 99.99,
+    "win_ff": 0,
+    "defeat_ff": 100,
+    "rounds": 3.75
+  },
+  "B1/L8-Low-solo": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 2.95,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 1.99
+  },
+  "B1/L8-Low-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 5.07,
+    "win_ff": 99.99,
+    "defeat_ff": 0.01,
+    "rounds": 2.17
+  },
+  "B1/L8-Low-swarm": {
+    "win": 94.93,
+    "defeat": 5.07,
+    "dies_or_dying": 24.41,
+    "win_ff": 77.57,
+    "defeat_ff": 22.43,
+    "rounds": 5.19
+  },
+  "B1/L8-Moderate-solo": {
+    "win": 98.91,
+    "defeat": 1.09,
+    "dies_or_dying": 42.87,
+    "win_ff": 98.59,
+    "defeat_ff": 1.41,
+    "rounds": 2.45
+  },
+  "B1/L8-Moderate-group": {
+    "win": 60.24,
+    "defeat": 39.76,
+    "dies_or_dying": 70.36,
+    "win_ff": 38.86,
+    "defeat_ff": 61.14,
+    "rounds": 3.82
+  },
+  "B1/L8-Moderate-swarm": {
+    "win": 0.05,
+    "defeat": 99.95,
+    "dies_or_dying": 99.99,
+    "win_ff": 0,
+    "defeat_ff": 100,
+    "rounds": 3.68
+  },
+  "B1/L8-High-solo": {
+    "win": 99.19,
+    "defeat": 0.81,
+    "dies_or_dying": 19.1,
+    "win_ff": 91.59,
+    "defeat_ff": 8.41,
+    "rounds": 2.81
+  },
+  "B1/L8-High-group": {
+    "win": 3.92,
+    "defeat": 96.08,
+    "dies_or_dying": 98.73,
+    "win_ff": 0.6,
+    "defeat_ff": 99.4,
+    "rounds": 2.8
+  },
+  "B1/L8-High-swarm": {
+    "win": 0,
+    "defeat": 100,
+    "dies_or_dying": 100,
+    "win_ff": 0,
+    "defeat_ff": 100,
+    "rounds": 3.36
+  },
+  "B1/L11-Low-solo": {
+    "win": 99.9,
+    "defeat": 0.1,
+    "dies_or_dying": 9.88,
+    "win_ff": 99.87,
+    "defeat_ff": 0.13,
+    "rounds": 1.39
+  },
+  "B1/L11-Low-group": {
+    "win": 99.98,
+    "defeat": 0.02,
+    "dies_or_dying": 5.15,
+    "win_ff": 99.99,
+    "defeat_ff": 0.01,
+    "rounds": 2.07
+  },
+  "B1/L11-Low-swarm": {
+    "win": 99.85,
+    "defeat": 0.15,
+    "dies_or_dying": 7.39,
+    "win_ff": 98.65,
+    "defeat_ff": 1.35,
+    "rounds": 3.66
+  },
+  "B1/L11-Moderate-solo": {
+    "win": 92.63,
+    "defeat": 7.37,
+    "dies_or_dying": 26.24,
+    "win_ff": 83.61,
+    "defeat_ff": 16.39,
+    "rounds": 3.12
+  },
+  "B1/L11-Moderate-group": {
+    "win": 91.05,
+    "defeat": 8.95,
+    "dies_or_dying": 37.07,
+    "win_ff": 78.8,
+    "defeat_ff": 21.2,
+    "rounds": 3.05
+  },
+  "B1/L11-Moderate-swarm": {
+    "win": 23.12,
+    "defeat": 76.88,
+    "dies_or_dying": 88.91,
+    "win_ff": 3.56,
+    "defeat_ff": 96.44,
+    "rounds": 5.17
+  },
+  "B1/L11-High-solo": {
+    "win": 93.71,
+    "defeat": 6.29,
+    "dies_or_dying": 56.52,
+    "win_ff": 89.16,
+    "defeat_ff": 10.84,
+    "rounds": 2.25
+  },
+  "B1/L11-High-group": {
+    "win": 14.22,
+    "defeat": 85.78,
+    "dies_or_dying": 94.67,
+    "win_ff": 6.5,
+    "defeat_ff": 93.5,
+    "rounds": 2.81
+  },
+  "B1/L11-High-swarm": {
+    "win": 0,
+    "defeat": 100,
+    "dies_or_dying": 100,
+    "win_ff": 0,
+    "defeat_ff": 100,
+    "rounds": 2.79
+  },
+  "B1/L15-Low-solo": {
+    "win": 99.97,
+    "defeat": 0.03,
+    "dies_or_dying": 5.91,
+    "win_ff": 99.97,
+    "defeat_ff": 0.03,
+    "rounds": 1.86
+  },
+  "B1/L15-Low-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 1.22,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.07
+  },
+  "B1/L15-Low-swarm": {
+    "win": 98.14,
+    "defeat": 1.86,
+    "dies_or_dying": 19.35,
+    "win_ff": 94.42,
+    "defeat_ff": 5.58,
+    "rounds": 2.63
+  },
+  "B1/L15-Moderate-solo": {
+    "win": 94.55,
+    "defeat": 5.45,
+    "dies_or_dying": 38.94,
+    "win_ff": 96.9,
+    "defeat_ff": 3.1,
+    "rounds": 2.86
+  },
+  "B1/L15-Moderate-group": {
+    "win": 99.54,
+    "defeat": 0.46,
+    "dies_or_dying": 18.46,
+    "win_ff": 98.32,
+    "defeat_ff": 1.68,
+    "rounds": 2.81
+  },
+  "B1/L15-Moderate-swarm": {
+    "win": 9.36,
+    "defeat": 90.64,
+    "dies_or_dying": 95.87,
+    "win_ff": 3.85,
+    "defeat_ff": 96.15,
+    "rounds": 2.52
+  },
+  "B1/L15-High-solo": {
+    "win": 51.35,
+    "defeat": 48.65,
+    "dies_or_dying": 71.1,
+    "win_ff": 37.1,
+    "defeat_ff": 62.9,
+    "rounds": 3.27
+  },
+  "B1/L15-High-group": {
+    "win": 34.74,
+    "defeat": 65.26,
+    "dies_or_dying": 84.25,
+    "win_ff": 19.42,
+    "defeat_ff": 80.58,
+    "rounds": 3.65
+  },
+  "B1/L15-High-swarm": {
+    "win": 0.53,
+    "defeat": 99.47,
+    "dies_or_dying": 99.73,
+    "win_ff": 0.03,
+    "defeat_ff": 99.97,
+    "rounds": 2.04
+  },
+  "B1/L20-Low-solo": {
+    "win": 99.99,
+    "defeat": 0.01,
+    "dies_or_dying": 0.97,
+    "win_ff": 99.98,
+    "defeat_ff": 0.02,
+    "rounds": 2
+  },
+  "B1/L20-Low-group": {
+    "win": 99.62,
+    "defeat": 0.38,
+    "dies_or_dying": 3.19,
+    "win_ff": 98.54,
+    "defeat_ff": 1.46,
+    "rounds": 1.85
+  },
+  "B1/L20-Low-swarm": {
+    "win": 98.99,
+    "defeat": 1.01,
+    "dies_or_dying": 16.24,
+    "win_ff": 97.58,
+    "defeat_ff": 2.42,
+    "rounds": 2.66
+  },
+  "B1/L20-Moderate-solo": {
+    "win": 87.06,
+    "defeat": 12.94,
+    "dies_or_dying": 49.66,
+    "win_ff": 82.74,
+    "defeat_ff": 17.26,
+    "rounds": 2.8
+  },
+  "B1/L20-Moderate-group": {
+    "win": 2.3,
+    "defeat": 97.7,
+    "dies_or_dying": 98.28,
+    "win_ff": 1.34,
+    "defeat_ff": 98.66,
+    "rounds": 1.19
+  },
+  "B1/L20-Moderate-swarm": {
+    "win": 0.04,
+    "defeat": 99.96,
+    "dies_or_dying": 99.98,
+    "win_ff": 0,
+    "defeat_ff": 100,
+    "rounds": 1.8
+  },
+  "B1/L20-High-solo": {
+    "win": 57.78,
+    "defeat": 42.22,
+    "dies_or_dying": 82.44,
+    "win_ff": 35.04,
+    "defeat_ff": 64.96,
+    "rounds": 3.69
+  },
+  "B1/L20-High-group": {
+    "win": 0,
+    "defeat": 100,
+    "dies_or_dying": 100,
+    "win_ff": 0,
+    "defeat_ff": 100,
+    "rounds": 1
+  },
+  "B1/L20-High-swarm": {
+    "win": 0,
+    "defeat": 100,
+    "dies_or_dying": 100,
+    "win_ff": 0,
+    "defeat_ff": 100,
+    "rounds": 1.29
+  },
+  "B1-2014/L3-Medium-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 3.13,
+    "win_ff": 99.99,
+    "defeat_ff": 0.01,
+    "rounds": 1.97
+  },
+  "B1-2014/L3-Hard-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 8.73,
+    "win_ff": 99.94,
+    "defeat_ff": 0.06,
+    "rounds": 2.46
+  },
+  "B1-2014/L3-Medium-solo": {
+    "win": 99.99,
+    "defeat": 0.01,
+    "dies_or_dying": 9.97,
+    "win_ff": 99.99,
+    "defeat_ff": 0.01,
+    "rounds": 1.96
+  },
+  "B1-2014/L5-Medium-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.4,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 1.92
+  },
+  "B1-2014/L5-Hard-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 1.83,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.09
+  },
+  "B1-2014/L5-Medium-solo": {
+    "win": 99.97,
+    "defeat": 0.03,
+    "dies_or_dying": 10.42,
+    "win_ff": 99.95,
+    "defeat_ff": 0.05,
+    "rounds": 2.35
+  },
+  "B1-2014/L8-Medium-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.25,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 1.79
+  },
+  "B1-2014/L8-Hard-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 5.13,
+    "win_ff": 99.99,
+    "defeat_ff": 0.01,
+    "rounds": 2.24
+  },
+  "B1-2014/L8-Medium-solo": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 8.38,
+    "win_ff": 99.98,
+    "defeat_ff": 0.02,
+    "rounds": 2.43
+  },
+  "B1-2014/L11-Medium-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.01,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 1.37
+  },
+  "B1-2014/L11-Hard-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.37,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 1.91
+  },
+  "B1-2014/L11-Medium-solo": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.64,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.01
+  },
+  "B1-2014/L15-Medium-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.02,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 1.86
+  },
+  "B1-2014/L15-Hard-group": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.79,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.05
+  },
+  "B1-2014/L15-Medium-solo": {
+    "win": 99.86,
+    "defeat": 0.14,
+    "dies_or_dying": 14.52,
+    "win_ff": 99.73,
+    "defeat_ff": 0.27,
+    "rounds": 2.15
+  },
+  "2a/2024/L3-fighter": {
+    "win": 99.98,
+    "defeat": 0.02,
+    "dies_or_dying": 7.72,
+    "win_ff": 99.95,
+    "defeat_ff": 0.05,
+    "rounds": 3.31
+  },
+  "2a/2024/L3-barbarian": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 3.02,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.5
+  },
+  "2a/2024/L3-paladin": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.08,
+    "win_ff": 99.99,
+    "defeat_ff": 0.01,
+    "rounds": 3.08
+  },
+  "2a/2024/L3-ranger": {
+    "win": 99.38,
+    "defeat": 0.62,
+    "dies_or_dying": 31.09,
+    "win_ff": 98.21,
+    "defeat_ff": 1.79,
+    "rounds": 4.4
+  },
+  "2a/2024/L3-rogue": {
+    "win": 99.92,
+    "defeat": 0.08,
+    "dies_or_dying": 18.93,
+    "win_ff": 99.89,
+    "defeat_ff": 0.11,
+    "rounds": 2.6
+  },
+  "2a/2024/L3-monk": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 3.21,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.88
+  },
+  "2a/2024/L3-cleric": {
+    "win": 99.99,
+    "defeat": 0.01,
+    "dies_or_dying": 0.41,
+    "win_ff": 99.68,
+    "defeat_ff": 0.32,
+    "rounds": 4.74
+  },
+  "2a/2024/L3-druid": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 1.43,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.7
+  },
+  "2a/2024/L3-wizard": {
+    "win": 99.95,
+    "defeat": 0.05,
+    "dies_or_dying": 17.92,
+    "win_ff": 99.82,
+    "defeat_ff": 0.18,
+    "rounds": 2.16
+  },
+  "2a/2024/L3-sorcerer": {
+    "win": 99.94,
+    "defeat": 0.06,
+    "dies_or_dying": 17.51,
+    "win_ff": 99.9,
+    "defeat_ff": 0.1,
+    "rounds": 2.09
+  },
+  "2a/2024/L3-warlock": {
+    "win": 94.16,
+    "defeat": 5.84,
+    "dies_or_dying": 53.93,
+    "win_ff": 88.57,
+    "defeat_ff": 11.43,
+    "rounds": 4.88
+  },
+  "2a/2024/L3-bard": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.09,
+    "win_ff": 99.74,
+    "defeat_ff": 0.26,
+    "rounds": 2.57
+  },
+  "2a/2024/L8-fighter": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 7.96,
+    "win_ff": 97.52,
+    "defeat_ff": 2.48,
+    "rounds": 3.04
+  },
+  "2a/2024/L8-barbarian": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 8.26,
+    "win_ff": 99.87,
+    "defeat_ff": 0.13,
+    "rounds": 3.04
+  },
+  "2a/2024/L8-paladin": {
+    "win": 99.95,
+    "defeat": 0.05,
+    "dies_or_dying": 1.21,
+    "win_ff": 98.46,
+    "defeat_ff": 1.54,
+    "rounds": 3.29
+  },
+  "2a/2024/L8-ranger": {
+    "win": 94.07,
+    "defeat": 5.93,
+    "dies_or_dying": 44.54,
+    "win_ff": 70.86,
+    "defeat_ff": 29.14,
+    "rounds": 4.26
+  },
+  "2a/2024/L8-rogue": {
+    "win": 99.69,
+    "defeat": 0.31,
+    "dies_or_dying": 16.41,
+    "win_ff": 84.84,
+    "defeat_ff": 15.16,
+    "rounds": 3.71
+  },
+  "2a/2024/L8-monk": {
+    "win": 99.98,
+    "defeat": 0.02,
+    "dies_or_dying": 5.31,
+    "win_ff": 98.73,
+    "defeat_ff": 1.27,
+    "rounds": 2.99
+  },
+  "2a/2024/L8-cleric": {
+    "win": 99.86,
+    "defeat": 0.14,
+    "dies_or_dying": 0.64,
+    "win_ff": 96.45,
+    "defeat_ff": 3.55,
+    "rounds": 2.16
+  },
+  "2a/2024/L8-druid": {
+    "win": 96.6,
+    "defeat": 3.4,
+    "dies_or_dying": 3.5,
+    "win_ff": 52.81,
+    "defeat_ff": 47.19,
+    "rounds": 2.15
+  },
+  "2a/2024/L8-wizard": {
+    "win": 99.64,
+    "defeat": 0.36,
+    "dies_or_dying": 17.97,
+    "win_ff": 97.57,
+    "defeat_ff": 2.43,
+    "rounds": 1.68
+  },
+  "2a/2024/L8-sorcerer": {
+    "win": 99.74,
+    "defeat": 0.26,
+    "dies_or_dying": 16.39,
+    "win_ff": 97.97,
+    "defeat_ff": 2.03,
+    "rounds": 1.6
+  },
+  "2a/2024/L8-warlock": {
+    "win": 53.43,
+    "defeat": 46.57,
+    "dies_or_dying": 81.18,
+    "win_ff": 23.98,
+    "defeat_ff": 76.02,
+    "rounds": 4.42
+  },
+  "2a/2024/L8-bard": {
+    "win": 89.47,
+    "defeat": 10.53,
+    "dies_or_dying": 12.81,
+    "win_ff": 43.02,
+    "defeat_ff": 56.98,
+    "rounds": 2.65
+  },
+  "2a/2024/L15-fighter": {
+    "win": 99.62,
+    "defeat": 0.38,
+    "dies_or_dying": 10.51,
+    "win_ff": 79.64,
+    "defeat_ff": 20.36,
+    "rounds": 4.46
+  },
+  "2a/2024/L15-barbarian": {
+    "win": 71.85,
+    "defeat": 28.15,
+    "dies_or_dying": 59.87,
+    "win_ff": 35.47,
+    "defeat_ff": 64.53,
+    "rounds": 6.04
+  },
+  "2a/2024/L15-paladin": {
+    "win": 95.33,
+    "defeat": 4.67,
+    "dies_or_dying": 13.59,
+    "win_ff": 67.33,
+    "defeat_ff": 32.67,
+    "rounds": 5.06
+  },
+  "2a/2024/L15-ranger": {
+    "win": 4.38,
+    "defeat": 95.62,
+    "dies_or_dying": 99.24,
+    "win_ff": 0.1,
+    "defeat_ff": 99.9,
+    "rounds": 5.24
+  },
+  "2a/2024/L15-rogue": {
+    "win": 96.2,
+    "defeat": 3.8,
+    "dies_or_dying": 24.83,
+    "win_ff": 58.4,
+    "defeat_ff": 41.6,
+    "rounds": 5.36
+  },
+  "2a/2024/L15-monk": {
+    "win": 97.3,
+    "defeat": 2.7,
+    "dies_or_dying": 20.58,
+    "win_ff": 72.15,
+    "defeat_ff": 27.85,
+    "rounds": 4.64
+  },
+  "2a/2024/L15-cleric": {
+    "win": 98.96,
+    "defeat": 1.04,
+    "dies_or_dying": 1.43,
+    "win_ff": 85.31,
+    "defeat_ff": 14.69,
+    "rounds": 2.28
+  },
+  "2a/2024/L15-druid": {
+    "win": 94.87,
+    "defeat": 5.13,
+    "dies_or_dying": 5.15,
+    "win_ff": 48.6,
+    "defeat_ff": 51.4,
+    "rounds": 1.94
+  },
+  "2a/2024/L15-wizard": {
+    "win": 99.79,
+    "defeat": 0.21,
+    "dies_or_dying": 9.42,
+    "win_ff": 98.05,
+    "defeat_ff": 1.95,
+    "rounds": 1.49
+  },
+  "2a/2024/L15-sorcerer": {
+    "win": 99.81,
+    "defeat": 0.19,
+    "dies_or_dying": 8.75,
+    "win_ff": 98.24,
+    "defeat_ff": 1.76,
+    "rounds": 1.37
+  },
+  "2a/2024/L15-warlock": {
+    "win": 57.11,
+    "defeat": 42.89,
+    "dies_or_dying": 72.09,
+    "win_ff": 37,
+    "defeat_ff": 63,
+    "rounds": 3.25
+  },
+  "2a/2024/L15-bard": {
+    "win": 96.27,
+    "defeat": 3.73,
+    "dies_or_dying": 4.08,
+    "win_ff": 48.61,
+    "defeat_ff": 51.39,
+    "rounds": 1.57
+  },
+  "2a/2014/L3-fighter": {
+    "win": 99.99,
+    "defeat": 0.01,
+    "dies_or_dying": 7.28,
+    "win_ff": 99.89,
+    "defeat_ff": 0.11,
+    "rounds": 3.06
+  },
+  "2a/2014/L3-barbarian": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 3.49,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 3.23
+  },
+  "2a/2014/L3-paladin": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.46,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.78
+  },
+  "2a/2014/L3-ranger": {
+    "win": 99.85,
+    "defeat": 0.15,
+    "dies_or_dying": 22.08,
+    "win_ff": 99.47,
+    "defeat_ff": 0.53,
+    "rounds": 3.82
+  },
+  "2a/2014/L3-rogue": {
+    "win": 99.91,
+    "defeat": 0.09,
+    "dies_or_dying": 21.78,
+    "win_ff": 99.72,
+    "defeat_ff": 0.28,
+    "rounds": 2.69
+  },
+  "2a/2014/L3-monk": {
+    "win": 99.48,
+    "defeat": 0.52,
+    "dies_or_dying": 31.12,
+    "win_ff": 98.86,
+    "defeat_ff": 1.14,
+    "rounds": 3.08
+  },
+  "2a/2014/L3-cleric": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.11,
+    "win_ff": 99.88,
+    "defeat_ff": 0.12,
+    "rounds": 3.06
+  },
+  "2a/2014/L3-druid": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 1.87,
+    "win_ff": 99.69,
+    "defeat_ff": 0.31,
+    "rounds": 3.37
+  },
+  "2a/2014/L3-wizard": {
+    "win": 99.96,
+    "defeat": 0.04,
+    "dies_or_dying": 16.48,
+    "win_ff": 99.96,
+    "defeat_ff": 0.04,
+    "rounds": 2.05
+  },
+  "2a/2014/L3-sorcerer": {
+    "win": 99.96,
+    "defeat": 0.04,
+    "dies_or_dying": 16.48,
+    "win_ff": 99.96,
+    "defeat_ff": 0.04,
+    "rounds": 2.05
+  },
+  "2a/2014/L3-warlock": {
+    "win": 98.37,
+    "defeat": 1.63,
+    "dies_or_dying": 38.79,
+    "win_ff": 96.48,
+    "defeat_ff": 3.52,
+    "rounds": 3.5
+  },
+  "2a/2014/L3-bard": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.06,
+    "win_ff": 98.57,
+    "defeat_ff": 1.43,
+    "rounds": 2.29
+  },
+  "2a/2014/L8-fighter": {
+    "win": 99.99,
+    "defeat": 0.01,
+    "dies_or_dying": 3.9,
+    "win_ff": 99.42,
+    "defeat_ff": 0.58,
+    "rounds": 3.22
+  },
+  "2a/2014/L8-barbarian": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 5.63,
+    "win_ff": 99.69,
+    "defeat_ff": 0.31,
+    "rounds": 3.56
+  },
+  "2a/2014/L8-paladin": {
+    "win": 99.98,
+    "defeat": 0.02,
+    "dies_or_dying": 0.41,
+    "win_ff": 99.03,
+    "defeat_ff": 0.97,
+    "rounds": 2.68
+  },
+  "2a/2014/L8-ranger": {
+    "win": 98.46,
+    "defeat": 1.54,
+    "dies_or_dying": 29.55,
+    "win_ff": 91.53,
+    "defeat_ff": 8.47,
+    "rounds": 4.12
+  },
+  "2a/2014/L8-rogue": {
+    "win": 99.89,
+    "defeat": 0.11,
+    "dies_or_dying": 11.83,
+    "win_ff": 95.27,
+    "defeat_ff": 4.73,
+    "rounds": 4.08
+  },
+  "2a/2014/L8-monk": {
+    "win": 98.39,
+    "defeat": 1.61,
+    "dies_or_dying": 18.95,
+    "win_ff": 93.62,
+    "defeat_ff": 6.38,
+    "rounds": 3.16
+  },
+  "2a/2014/L8-cleric": {
+    "win": 99.87,
+    "defeat": 0.13,
+    "dies_or_dying": 0.52,
+    "win_ff": 96.61,
+    "defeat_ff": 3.39,
+    "rounds": 2.14
+  },
+  "2a/2014/L8-druid": {
+    "win": 98.57,
+    "defeat": 1.43,
+    "dies_or_dying": 2.04,
+    "win_ff": 70.49,
+    "defeat_ff": 29.51,
+    "rounds": 2.72
+  },
+  "2a/2014/L8-wizard": {
+    "win": 99.98,
+    "defeat": 0.02,
+    "dies_or_dying": 7.96,
+    "win_ff": 99.65,
+    "defeat_ff": 0.35,
+    "rounds": 1.65
+  },
+  "2a/2014/L8-sorcerer": {
+    "win": 99.98,
+    "defeat": 0.02,
+    "dies_or_dying": 7.96,
+    "win_ff": 99.65,
+    "defeat_ff": 0.35,
+    "rounds": 1.65
+  },
+  "2a/2014/L8-warlock": {
+    "win": 75.08,
+    "defeat": 24.92,
+    "dies_or_dying": 67.7,
+    "win_ff": 48.7,
+    "defeat_ff": 51.3,
+    "rounds": 4.19
+  },
+  "2a/2014/L8-bard": {
+    "win": 95.28,
+    "defeat": 4.72,
+    "dies_or_dying": 5.75,
+    "win_ff": 60.68,
+    "defeat_ff": 39.32,
+    "rounds": 2.47
+  },
+  "2a/2014/L15-fighter": {
+    "win": 99.92,
+    "defeat": 0.08,
+    "dies_or_dying": 6.4,
+    "win_ff": 92.8,
+    "defeat_ff": 7.2,
+    "rounds": 4.26
+  },
+  "2a/2014/L15-barbarian": {
+    "win": 96.72,
+    "defeat": 3.28,
+    "dies_or_dying": 22.89,
+    "win_ff": 70.71,
+    "defeat_ff": 29.29,
+    "rounds": 6.35
+  },
+  "2a/2014/L15-paladin": {
+    "win": 99.69,
+    "defeat": 0.31,
+    "dies_or_dying": 2.51,
+    "win_ff": 88.09,
+    "defeat_ff": 11.91,
+    "rounds": 3.6
+  },
+  "2a/2014/L15-ranger": {
+    "win": 24.29,
+    "defeat": 75.71,
+    "dies_or_dying": 94.71,
+    "win_ff": 1.17,
+    "defeat_ff": 98.83,
+    "rounds": 6.38
+  },
+  "2a/2014/L15-rogue": {
+    "win": 98.6,
+    "defeat": 1.4,
+    "dies_or_dying": 17.53,
+    "win_ff": 71.42,
+    "defeat_ff": 28.58,
+    "rounds": 5.44
+  },
+  "2a/2014/L15-monk": {
+    "win": 50.71,
+    "defeat": 49.29,
+    "dies_or_dying": 78.83,
+    "win_ff": 19.43,
+    "defeat_ff": 80.57,
+    "rounds": 5.43
+  },
+  "2a/2014/L15-cleric": {
+    "win": 99.32,
+    "defeat": 0.68,
+    "dies_or_dying": 0.94,
+    "win_ff": 85.56,
+    "defeat_ff": 14.44,
+    "rounds": 2.19
+  },
+  "2a/2014/L15-druid": {
+    "win": 99.06,
+    "defeat": 0.94,
+    "dies_or_dying": 0.94,
+    "win_ff": 69.93,
+    "defeat_ff": 30.07,
+    "rounds": 1.69
+  },
+  "2a/2014/L15-wizard": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 2.66,
+    "win_ff": 99.69,
+    "defeat_ff": 0.31,
+    "rounds": 1.28
+  },
+  "2a/2014/L15-sorcerer": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 2.9,
+    "win_ff": 99.66,
+    "defeat_ff": 0.34,
+    "rounds": 1.3
+  },
+  "2a/2014/L15-warlock": {
+    "win": 31.6,
+    "defeat": 68.4,
+    "dies_or_dying": 91.6,
+    "win_ff": 4.78,
+    "defeat_ff": 95.22,
+    "rounds": 4.26
+  },
+  "2a/2014/L15-bard": {
+    "win": 98.84,
+    "defeat": 1.16,
+    "dies_or_dying": 1.25,
+    "win_ff": 65.56,
+    "defeat_ff": 34.44,
+    "rounds": 2.02
+  },
+  "2b/2024/L1-fighter": {
+    "dpr": 8.65
+  },
+  "2b/2024/L1-barbarian": {
+    "dpr": 7.78
+  },
+  "2b/2024/L1-paladin": {
+    "dpr": 5.11
+  },
+  "2b/2024/L1-ranger": {
+    "dpr": 7.61
+  },
+  "2b/2024/L1-rogue": {
+    "dpr": 10.78
+  },
+  "2b/2024/L1-monk": {
+    "dpr": 8.79
+  },
+  "2b/2024/L1-cleric": {
+    "dpr": 4.72
+  },
+  "2b/2024/L1-druid": {
+    "dpr": 4.5
+  },
+  "2b/2024/L1-wizard": {
+    "dpr": 6.08
+  },
+  "2b/2024/L1-sorcerer": {
+    "dpr": 7.07
+  },
+  "2b/2024/L1-warlock": {
+    "dpr": 6.28
+  },
+  "2b/2024/L1-bard": {
+    "dpr": 4.86
+  },
+  "2b/2024/L2-fighter": {
+    "dpr": 11.5
+  },
+  "2b/2024/L2-barbarian": {
+    "dpr": 10.73
+  },
+  "2b/2024/L2-paladin": {
+    "dpr": 12.72
+  },
+  "2b/2024/L2-ranger": {
+    "dpr": 8.67
+  },
+  "2b/2024/L2-rogue": {
+    "dpr": 10.78
+  },
+  "2b/2024/L2-monk": {
+    "dpr": 11.65
+  },
+  "2b/2024/L2-cleric": {
+    "dpr": 6.48
+  },
+  "2b/2024/L2-druid": {
+    "dpr": 5.75
+  },
+  "2b/2024/L2-wizard": {
+    "dpr": 8.3
+  },
+  "2b/2024/L2-sorcerer": {
+    "dpr": 8.8
+  },
+  "2b/2024/L2-warlock": {
+    "dpr": 8.3
+  },
+  "2b/2024/L2-bard": {
+    "dpr": 6.39
+  },
+  "2b/2024/L3-fighter": {
+    "dpr": 11.5
+  },
+  "2b/2024/L3-barbarian": {
+    "dpr": 10.73
+  },
+  "2b/2024/L3-paladin": {
+    "dpr": 12.72
+  },
+  "2b/2024/L3-ranger": {
+    "dpr": 8.67
+  },
+  "2b/2024/L3-rogue": {
+    "dpr": 16.71
+  },
+  "2b/2024/L3-monk": {
+    "dpr": 13.12
+  },
+  "2b/2024/L3-cleric": {
+    "dpr": 11.24
+  },
+  "2b/2024/L3-druid": {
+    "dpr": 9.18
+  },
+  "2b/2024/L3-wizard": {
+    "dpr": 12.83
+  },
+  "2b/2024/L3-sorcerer": {
+    "dpr": 12.83
+  },
+  "2b/2024/L3-warlock": {
+    "dpr": 8.3
+  },
+  "2b/2024/L3-bard": {
+    "dpr": 9.9
+  },
+  "2b/2024/L4-fighter": {
+    "dpr": 12.83
+  },
+  "2b/2024/L4-barbarian": {
+    "dpr": 11.61
+  },
+  "2b/2024/L4-paladin": {
+    "dpr": 13.37
+  },
+  "2b/2024/L4-ranger": {
+    "dpr": 9.43
+  },
+  "2b/2024/L4-rogue": {
+    "dpr": 17.57
+  },
+  "2b/2024/L4-monk": {
+    "dpr": 15.09
+  },
+  "2b/2024/L4-cleric": {
+    "dpr": 12.7
+  },
+  "2b/2024/L4-druid": {
+    "dpr": 6.84
+  },
+  "2b/2024/L4-wizard": {
+    "dpr": 14
+  },
+  "2b/2024/L4-sorcerer": {
+    "dpr": 14
+  },
+  "2b/2024/L4-warlock": {
+    "dpr": 8.96
+  },
+  "2b/2024/L4-bard": {
+    "dpr": 10.83
+  },
+  "2b/2024/L5-fighter": {
+    "dpr": 25.49
+  },
+  "2b/2024/L5-barbarian": {
+    "dpr": 23.13
+  },
+  "2b/2024/L5-paladin": {
+    "dpr": 25.21
+  },
+  "2b/2024/L5-ranger": {
+    "dpr": 18.85
+  },
+  "2b/2024/L5-rogue": {
+    "dpr": 21.25
+  },
+  "2b/2024/L5-monk": {
+    "dpr": 24.96
+  },
+  "2b/2024/L5-cleric": {
+    "dpr": 20.73
+  },
+  "2b/2024/L5-druid": {
+    "dpr": 13.16
+  },
+  "2b/2024/L5-wizard": {
+    "dpr": 19.48
+  },
+  "2b/2024/L5-sorcerer": {
+    "dpr": 19.98
+  },
+  "2b/2024/L5-warlock": {
+    "dpr": 17.89
+  },
+  "2b/2024/L5-bard": {
+    "dpr": 13.31
+  },
+  "2b/2024/L6-fighter": {
+    "dpr": 29.31
+  },
+  "2b/2024/L6-barbarian": {
+    "dpr": 23.13
+  },
+  "2b/2024/L6-paladin": {
+    "dpr": 25.21
+  },
+  "2b/2024/L6-ranger": {
+    "dpr": 18.85
+  },
+  "2b/2024/L6-rogue": {
+    "dpr": 21.25
+  },
+  "2b/2024/L6-monk": {
+    "dpr": 25.67
+  },
+  "2b/2024/L6-cleric": {
+    "dpr": 21.42
+  },
+  "2b/2024/L6-druid": {
+    "dpr": 13.96
+  },
+  "2b/2024/L6-wizard": {
+    "dpr": 21.4
+  },
+  "2b/2024/L6-sorcerer": {
+    "dpr": 22.17
+  },
+  "2b/2024/L6-warlock": {
+    "dpr": 17.89
+  },
+  "2b/2024/L6-bard": {
+    "dpr": 13.96
+  },
+  "2b/2024/L7-fighter": {
+    "dpr": 29.31
+  },
+  "2b/2024/L7-barbarian": {
+    "dpr": 23.13
+  },
+  "2b/2024/L7-paladin": {
+    "dpr": 25.21
+  },
+  "2b/2024/L7-ranger": {
+    "dpr": 18.85
+  },
+  "2b/2024/L7-rogue": {
+    "dpr": 24.97
+  },
+  "2b/2024/L7-monk": {
+    "dpr": 25.67
+  },
+  "2b/2024/L7-cleric": {
+    "dpr": 25
+  },
+  "2b/2024/L7-druid": {
+    "dpr": 18.46
+  },
+  "2b/2024/L7-wizard": {
+    "dpr": 23.46
+  },
+  "2b/2024/L7-sorcerer": {
+    "dpr": 24.29
+  },
+  "2b/2024/L7-warlock": {
+    "dpr": 21.15
+  },
+  "2b/2024/L7-bard": {
+    "dpr": 14.96
+  },
+  "2b/2024/L8-fighter": {
+    "dpr": 28.16
+  },
+  "2b/2024/L8-barbarian": {
+    "dpr": 24.88
+  },
+  "2b/2024/L8-paladin": {
+    "dpr": 26.51
+  },
+  "2b/2024/L8-ranger": {
+    "dpr": 20.36
+  },
+  "2b/2024/L8-rogue": {
+    "dpr": 25.83
+  },
+  "2b/2024/L8-monk": {
+    "dpr": 28.3
+  },
+  "2b/2024/L8-cleric": {
+    "dpr": 26.31
+  },
+  "2b/2024/L8-druid": {
+    "dpr": 23.08
+  },
+  "2b/2024/L8-wizard": {
+    "dpr": 25.52
+  },
+  "2b/2024/L8-sorcerer": {
+    "dpr": 26.42
+  },
+  "2b/2024/L8-warlock": {
+    "dpr": 22.03
+  },
+  "2b/2024/L8-bard": {
+    "dpr": 16.17
+  },
+  "2b/2024/L9-fighter": {
+    "dpr": 29.31
+  },
+  "2b/2024/L9-barbarian": {
+    "dpr": 28.42
+  },
+  "2b/2024/L9-paladin": {
+    "dpr": 30.73
+  },
+  "2b/2024/L9-ranger": {
+    "dpr": 21.64
+  },
+  "2b/2024/L9-rogue": {
+    "dpr": 30.17
+  },
+  "2b/2024/L9-monk": {
+    "dpr": 30.43
+  },
+  "2b/2024/L9-cleric": {
+    "dpr": 32.25
+  },
+  "2b/2024/L9-druid": {
+    "dpr": 29.93
+  },
+  "2b/2024/L9-wizard": {
+    "dpr": 29.93
+  },
+  "2b/2024/L9-sorcerer": {
+    "dpr": 30.9
+  },
+  "2b/2024/L9-warlock": {
+    "dpr": 24.38
+  },
+  "2b/2024/L9-bard": {
+    "dpr": 19
+  },
+  "2b/2024/L10-fighter": {
+    "dpr": 28.16
+  },
+  "2b/2024/L10-barbarian": {
+    "dpr": 26.9
+  },
+  "2b/2024/L10-paladin": {
+    "dpr": 29.08
+  },
+  "2b/2024/L10-ranger": {
+    "dpr": 20.36
+  },
+  "2b/2024/L10-rogue": {
+    "dpr": 29.51
+  },
+  "2b/2024/L10-monk": {
+    "dpr": 35.73
+  },
+  "2b/2024/L10-cleric": {
+    "dpr": 33.14
+  },
+  "2b/2024/L10-druid": {
+    "dpr": 29.98
+  },
+  "2b/2024/L10-wizard": {
+    "dpr": 29.98
+  },
+  "2b/2024/L10-sorcerer": {
+    "dpr": 31
+  },
+  "2b/2024/L10-warlock": {
+    "dpr": 23.07
+  },
+  "2b/2024/L10-bard": {
+    "dpr": 29.98
+  },
+  "2b/2024/L11-fighter": {
+    "dpr": 46.69
+  },
+  "2b/2024/L11-barbarian": {
+    "dpr": 30.03
+  },
+  "2b/2024/L11-paladin": {
+    "dpr": 38.82
+  },
+  "2b/2024/L11-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2024/L11-rogue": {
+    "dpr": 34.62
+  },
+  "2b/2024/L11-monk": {
+    "dpr": 39.66
+  },
+  "2b/2024/L11-cleric": {
+    "dpr": 38.46
+  },
+  "2b/2024/L11-druid": {
+    "dpr": 32.32
+  },
+  "2b/2024/L11-wizard": {
+    "dpr": 34.5
+  },
+  "2b/2024/L11-sorcerer": {
+    "dpr": 36.49
+  },
+  "2b/2024/L11-warlock": {
+    "dpr": 30.26
+  },
+  "2b/2024/L11-bard": {
+    "dpr": 34.5
+  },
+  "2b/2024/L12-fighter": {
+    "dpr": 46.69
+  },
+  "2b/2024/L12-barbarian": {
+    "dpr": 30.03
+  },
+  "2b/2024/L12-paladin": {
+    "dpr": 38.82
+  },
+  "2b/2024/L12-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2024/L12-rogue": {
+    "dpr": 34.62
+  },
+  "2b/2024/L12-monk": {
+    "dpr": 39.66
+  },
+  "2b/2024/L12-cleric": {
+    "dpr": 37.13
+  },
+  "2b/2024/L12-druid": {
+    "dpr": 31.27
+  },
+  "2b/2024/L12-wizard": {
+    "dpr": 32.56
+  },
+  "2b/2024/L12-sorcerer": {
+    "dpr": 34.5
+  },
+  "2b/2024/L12-warlock": {
+    "dpr": 29.6
+  },
+  "2b/2024/L12-bard": {
+    "dpr": 32.56
+  },
+  "2b/2024/L13-fighter": {
+    "dpr": 46.69
+  },
+  "2b/2024/L13-barbarian": {
+    "dpr": 30.03
+  },
+  "2b/2024/L13-paladin": {
+    "dpr": 40.45
+  },
+  "2b/2024/L13-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2024/L13-rogue": {
+    "dpr": 38.51
+  },
+  "2b/2024/L13-monk": {
+    "dpr": 40.1
+  },
+  "2b/2024/L13-cleric": {
+    "dpr": 43.56
+  },
+  "2b/2024/L13-druid": {
+    "dpr": 34.87
+  },
+  "2b/2024/L13-wizard": {
+    "dpr": 40.06
+  },
+  "2b/2024/L13-sorcerer": {
+    "dpr": 43.44
+  },
+  "2b/2024/L13-warlock": {
+    "dpr": 36.61
+  },
+  "2b/2024/L13-bard": {
+    "dpr": 40.06
+  },
+  "2b/2024/L14-fighter": {
+    "dpr": 46.68
+  },
+  "2b/2024/L14-barbarian": {
+    "dpr": 30.03
+  },
+  "2b/2024/L14-paladin": {
+    "dpr": 40.45
+  },
+  "2b/2024/L14-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2024/L14-rogue": {
+    "dpr": 38.51
+  },
+  "2b/2024/L14-monk": {
+    "dpr": 39.64
+  },
+  "2b/2024/L14-cleric": {
+    "dpr": 42.15
+  },
+  "2b/2024/L14-druid": {
+    "dpr": 33.72
+  },
+  "2b/2024/L14-wizard": {
+    "dpr": 37.93
+  },
+  "2b/2024/L14-sorcerer": {
+    "dpr": 40.06
+  },
+  "2b/2024/L14-warlock": {
+    "dpr": 35.39
+  },
+  "2b/2024/L14-bard": {
+    "dpr": 37.93
+  },
+  "2b/2024/L15-fighter": {
+    "dpr": 46.68
+  },
+  "2b/2024/L15-barbarian": {
+    "dpr": 30.03
+  },
+  "2b/2024/L15-paladin": {
+    "dpr": 41.62
+  },
+  "2b/2024/L15-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2024/L15-rogue": {
+    "dpr": 42.25
+  },
+  "2b/2024/L15-monk": {
+    "dpr": 39.64
+  },
+  "2b/2024/L15-cleric": {
+    "dpr": 49.1
+  },
+  "2b/2024/L15-druid": {
+    "dpr": 39.69
+  },
+  "2b/2024/L15-wizard": {
+    "dpr": 44.06
+  },
+  "2b/2024/L15-sorcerer": {
+    "dpr": 47.44
+  },
+  "2b/2024/L15-warlock": {
+    "dpr": 41.51
+  },
+  "2b/2024/L15-bard": {
+    "dpr": 44.06
+  },
+  "2b/2024/L16-fighter": {
+    "dpr": 46.69
+  },
+  "2b/2024/L16-barbarian": {
+    "dpr": 31.64
+  },
+  "2b/2024/L16-paladin": {
+    "dpr": 41.62
+  },
+  "2b/2024/L16-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2024/L16-rogue": {
+    "dpr": 42.25
+  },
+  "2b/2024/L16-monk": {
+    "dpr": 40.1
+  },
+  "2b/2024/L16-cleric": {
+    "dpr": 49.15
+  },
+  "2b/2024/L16-druid": {
+    "dpr": 39.69
+  },
+  "2b/2024/L16-wizard": {
+    "dpr": 44.06
+  },
+  "2b/2024/L16-sorcerer": {
+    "dpr": 47.44
+  },
+  "2b/2024/L16-warlock": {
+    "dpr": 41.51
+  },
+  "2b/2024/L16-bard": {
+    "dpr": 44.06
+  },
+  "2b/2024/L17-fighter": {
+    "dpr": 58.38
+  },
+  "2b/2024/L17-barbarian": {
+    "dpr": 35.75
+  },
+  "2b/2024/L17-paladin": {
+    "dpr": 43.22
+  },
+  "2b/2024/L17-ranger": {
+    "dpr": 28.32
+  },
+  "2b/2024/L17-rogue": {
+    "dpr": 45.94
+  },
+  "2b/2024/L17-monk": {
+    "dpr": 44.07
+  },
+  "2b/2024/L17-cleric": {
+    "dpr": 56.21
+  },
+  "2b/2024/L17-druid": {
+    "dpr": 44.78
+  },
+  "2b/2024/L17-wizard": {
+    "dpr": 65.99
+  },
+  "2b/2024/L17-sorcerer": {
+    "dpr": 69.5
+  },
+  "2b/2024/L17-warlock": {
+    "dpr": 44.25
+  },
+  "2b/2024/L17-bard": {
+    "dpr": 65.99
+  },
+  "2b/2024/L18-fighter": {
+    "dpr": 58.38
+  },
+  "2b/2024/L18-barbarian": {
+    "dpr": 35.75
+  },
+  "2b/2024/L18-paladin": {
+    "dpr": 43.22
+  },
+  "2b/2024/L18-ranger": {
+    "dpr": 28.32
+  },
+  "2b/2024/L18-rogue": {
+    "dpr": 45.94
+  },
+  "2b/2024/L18-monk": {
+    "dpr": 44.07
+  },
+  "2b/2024/L18-cleric": {
+    "dpr": 56.21
+  },
+  "2b/2024/L18-druid": {
+    "dpr": 44.78
+  },
+  "2b/2024/L18-wizard": {
+    "dpr": 65.99
+  },
+  "2b/2024/L18-sorcerer": {
+    "dpr": 69.5
+  },
+  "2b/2024/L18-warlock": {
+    "dpr": 44.25
+  },
+  "2b/2024/L18-bard": {
+    "dpr": 65.99
+  },
+  "2b/2024/L19-fighter": {
+    "dpr": 58.38
+  },
+  "2b/2024/L19-barbarian": {
+    "dpr": 35.75
+  },
+  "2b/2024/L19-paladin": {
+    "dpr": 44.45
+  },
+  "2b/2024/L19-ranger": {
+    "dpr": 28.32
+  },
+  "2b/2024/L19-rogue": {
+    "dpr": 49.63
+  },
+  "2b/2024/L19-monk": {
+    "dpr": 43.56
+  },
+  "2b/2024/L19-cleric": {
+    "dpr": 54.33
+  },
+  "2b/2024/L19-druid": {
+    "dpr": 43.19
+  },
+  "2b/2024/L19-wizard": {
+    "dpr": 63.74
+  },
+  "2b/2024/L19-sorcerer": {
+    "dpr": 66.09
+  },
+  "2b/2024/L19-warlock": {
+    "dpr": 43.23
+  },
+  "2b/2024/L19-bard": {
+    "dpr": 63.74
+  },
+  "2b/2024/L20-fighter": {
+    "dpr": 77.99
+  },
+  "2b/2024/L20-barbarian": {
+    "dpr": 42.68
+  },
+  "2b/2024/L20-paladin": {
+    "dpr": 44.45
+  },
+  "2b/2024/L20-ranger": {
+    "dpr": 32.52
+  },
+  "2b/2024/L20-rogue": {
+    "dpr": 49.63
+  },
+  "2b/2024/L20-monk": {
+    "dpr": 57.83
+  },
+  "2b/2024/L20-cleric": {
+    "dpr": 54.33
+  },
+  "2b/2024/L20-druid": {
+    "dpr": 43.19
+  },
+  "2b/2024/L20-wizard": {
+    "dpr": 63.74
+  },
+  "2b/2024/L20-sorcerer": {
+    "dpr": 66.09
+  },
+  "2b/2024/L20-warlock": {
+    "dpr": 43.23
+  },
+  "2b/2024/L20-bard": {
+    "dpr": 63.74
+  },
+  "2b/2014/L1-fighter": {
+    "dpr": 7.78
+  },
+  "2b/2014/L1-barbarian": {
+    "dpr": 7.78
+  },
+  "2b/2014/L1-paladin": {
+    "dpr": 5.09
+  },
+  "2b/2014/L1-ranger": {
+    "dpr": 5.09
+  },
+  "2b/2014/L1-rogue": {
+    "dpr": 10.19
+  },
+  "2b/2014/L1-monk": {
+    "dpr": 7.39
+  },
+  "2b/2014/L1-cleric": {
+    "dpr": 4.15
+  },
+  "2b/2014/L1-druid": {
+    "dpr": 4.5
+  },
+  "2b/2014/L1-wizard": {
+    "dpr": 6.08
+  },
+  "2b/2014/L1-sorcerer": {
+    "dpr": 6.08
+  },
+  "2b/2014/L1-warlock": {
+    "dpr": 6.28
+  },
+  "2b/2014/L1-bard": {
+    "dpr": 3.38
+  },
+  "2b/2014/L2-fighter": {
+    "dpr": 10.4
+  },
+  "2b/2014/L2-barbarian": {
+    "dpr": 10.73
+  },
+  "2b/2014/L2-paladin": {
+    "dpr": 11.82
+  },
+  "2b/2014/L2-ranger": {
+    "dpr": 8.67
+  },
+  "2b/2014/L2-rogue": {
+    "dpr": 10.19
+  },
+  "2b/2014/L2-monk": {
+    "dpr": 9.8
+  },
+  "2b/2014/L2-cleric": {
+    "dpr": 5.54
+  },
+  "2b/2014/L2-druid": {
+    "dpr": 5.65
+  },
+  "2b/2014/L2-wizard": {
+    "dpr": 8.3
+  },
+  "2b/2014/L2-sorcerer": {
+    "dpr": 8.3
+  },
+  "2b/2014/L2-warlock": {
+    "dpr": 8.3
+  },
+  "2b/2014/L2-bard": {
+    "dpr": 5.07
+  },
+  "2b/2014/L3-fighter": {
+    "dpr": 10.4
+  },
+  "2b/2014/L3-barbarian": {
+    "dpr": 10.73
+  },
+  "2b/2014/L3-paladin": {
+    "dpr": 12.71
+  },
+  "2b/2014/L3-ranger": {
+    "dpr": 8.67
+  },
+  "2b/2014/L3-rogue": {
+    "dpr": 13.38
+  },
+  "2b/2014/L3-monk": {
+    "dpr": 11.04
+  },
+  "2b/2014/L3-cleric": {
+    "dpr": 8.54
+  },
+  "2b/2014/L3-druid": {
+    "dpr": 9.18
+  },
+  "2b/2014/L3-wizard": {
+    "dpr": 12.83
+  },
+  "2b/2014/L3-sorcerer": {
+    "dpr": 12.83
+  },
+  "2b/2014/L3-warlock": {
+    "dpr": 8.92
+  },
+  "2b/2014/L3-bard": {
+    "dpr": 9.18
+  },
+  "2b/2014/L4-fighter": {
+    "dpr": 11.27
+  },
+  "2b/2014/L4-barbarian": {
+    "dpr": 11.61
+  },
+  "2b/2014/L4-paladin": {
+    "dpr": 13.36
+  },
+  "2b/2014/L4-ranger": {
+    "dpr": 9.43
+  },
+  "2b/2014/L4-rogue": {
+    "dpr": 14.04
+  },
+  "2b/2014/L4-monk": {
+    "dpr": 13
+  },
+  "2b/2014/L4-cleric": {
+    "dpr": 9.32
+  },
+  "2b/2014/L4-druid": {
+    "dpr": 10.37
+  },
+  "2b/2014/L4-wizard": {
+    "dpr": 14
+  },
+  "2b/2014/L4-sorcerer": {
+    "dpr": 14
+  },
+  "2b/2014/L4-warlock": {
+    "dpr": 9.36
+  },
+  "2b/2014/L4-bard": {
+    "dpr": 10.37
+  },
+  "2b/2014/L5-fighter": {
+    "dpr": 22.33
+  },
+  "2b/2014/L5-barbarian": {
+    "dpr": 23.13
+  },
+  "2b/2014/L5-paladin": {
+    "dpr": 29.92
+  },
+  "2b/2014/L5-ranger": {
+    "dpr": 18.85
+  },
+  "2b/2014/L5-rogue": {
+    "dpr": 17.47
+  },
+  "2b/2014/L5-monk": {
+    "dpr": 23.92
+  },
+  "2b/2014/L5-cleric": {
+    "dpr": 17.62
+  },
+  "2b/2014/L5-druid": {
+    "dpr": 13.16
+  },
+  "2b/2014/L5-wizard": {
+    "dpr": 19.48
+  },
+  "2b/2014/L5-sorcerer": {
+    "dpr": 19.48
+  },
+  "2b/2014/L5-warlock": {
+    "dpr": 17.89
+  },
+  "2b/2014/L5-bard": {
+    "dpr": 13.16
+  },
+  "2b/2014/L6-fighter": {
+    "dpr": 25.95
+  },
+  "2b/2014/L6-barbarian": {
+    "dpr": 23.13
+  },
+  "2b/2014/L6-paladin": {
+    "dpr": 29.92
+  },
+  "2b/2014/L6-ranger": {
+    "dpr": 18.85
+  },
+  "2b/2014/L6-rogue": {
+    "dpr": 17.47
+  },
+  "2b/2014/L6-monk": {
+    "dpr": 23.84
+  },
+  "2b/2014/L6-cleric": {
+    "dpr": 18.02
+  },
+  "2b/2014/L6-druid": {
+    "dpr": 13.96
+  },
+  "2b/2014/L6-wizard": {
+    "dpr": 21.4
+  },
+  "2b/2014/L6-sorcerer": {
+    "dpr": 21.4
+  },
+  "2b/2014/L6-warlock": {
+    "dpr": 17.89
+  },
+  "2b/2014/L6-bard": {
+    "dpr": 13.96
+  },
+  "2b/2014/L7-fighter": {
+    "dpr": 25.95
+  },
+  "2b/2014/L7-barbarian": {
+    "dpr": 23.13
+  },
+  "2b/2014/L7-paladin": {
+    "dpr": 31.31
+  },
+  "2b/2014/L7-ranger": {
+    "dpr": 18.85
+  },
+  "2b/2014/L7-rogue": {
+    "dpr": 20.67
+  },
+  "2b/2014/L7-monk": {
+    "dpr": 23.84
+  },
+  "2b/2014/L7-cleric": {
+    "dpr": 21.55
+  },
+  "2b/2014/L7-druid": {
+    "dpr": 18.46
+  },
+  "2b/2014/L7-wizard": {
+    "dpr": 23.46
+  },
+  "2b/2014/L7-sorcerer": {
+    "dpr": 23.46
+  },
+  "2b/2014/L7-warlock": {
+    "dpr": 21.15
+  },
+  "2b/2014/L7-bard": {
+    "dpr": 14.96
+  },
+  "2b/2014/L8-fighter": {
+    "dpr": 24.05
+  },
+  "2b/2014/L8-barbarian": {
+    "dpr": 24.88
+  },
+  "2b/2014/L8-paladin": {
+    "dpr": 32.61
+  },
+  "2b/2014/L8-ranger": {
+    "dpr": 20.36
+  },
+  "2b/2014/L8-rogue": {
+    "dpr": 21.33
+  },
+  "2b/2014/L8-monk": {
+    "dpr": 26.61
+  },
+  "2b/2014/L8-cleric": {
+    "dpr": 22.28
+  },
+  "2b/2014/L8-druid": {
+    "dpr": 23.08
+  },
+  "2b/2014/L8-wizard": {
+    "dpr": 25.52
+  },
+  "2b/2014/L8-sorcerer": {
+    "dpr": 25.52
+  },
+  "2b/2014/L8-warlock": {
+    "dpr": 22.03
+  },
+  "2b/2014/L8-bard": {
+    "dpr": 16.17
+  },
+  "2b/2014/L9-fighter": {
+    "dpr": 25.95
+  },
+  "2b/2014/L9-barbarian": {
+    "dpr": 28.79
+  },
+  "2b/2014/L9-paladin": {
+    "dpr": 39.82
+  },
+  "2b/2014/L9-ranger": {
+    "dpr": 21.64
+  },
+  "2b/2014/L9-rogue": {
+    "dpr": 25.77
+  },
+  "2b/2014/L9-monk": {
+    "dpr": 28.48
+  },
+  "2b/2014/L9-cleric": {
+    "dpr": 28.58
+  },
+  "2b/2014/L9-druid": {
+    "dpr": 29.93
+  },
+  "2b/2014/L9-wizard": {
+    "dpr": 29.93
+  },
+  "2b/2014/L9-sorcerer": {
+    "dpr": 29.93
+  },
+  "2b/2014/L9-warlock": {
+    "dpr": 24.38
+  },
+  "2b/2014/L9-bard": {
+    "dpr": 19
+  },
+  "2b/2014/L10-fighter": {
+    "dpr": 24.05
+  },
+  "2b/2014/L10-barbarian": {
+    "dpr": 27.89
+  },
+  "2b/2014/L10-paladin": {
+    "dpr": 37.42
+  },
+  "2b/2014/L10-ranger": {
+    "dpr": 20.36
+  },
+  "2b/2014/L10-rogue": {
+    "dpr": 24.69
+  },
+  "2b/2014/L10-monk": {
+    "dpr": 26.61
+  },
+  "2b/2014/L10-cleric": {
+    "dpr": 28.79
+  },
+  "2b/2014/L10-druid": {
+    "dpr": 29.98
+  },
+  "2b/2014/L10-wizard": {
+    "dpr": 29.98
+  },
+  "2b/2014/L10-sorcerer": {
+    "dpr": 29.98
+  },
+  "2b/2014/L10-warlock": {
+    "dpr": 23.07
+  },
+  "2b/2014/L10-bard": {
+    "dpr": 26.58
+  },
+  "2b/2014/L11-fighter": {
+    "dpr": 41.76
+  },
+  "2b/2014/L11-barbarian": {
+    "dpr": 30.61
+  },
+  "2b/2014/L11-paladin": {
+    "dpr": 49.48
+  },
+  "2b/2014/L11-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2014/L11-rogue": {
+    "dpr": 29.31
+  },
+  "2b/2014/L11-monk": {
+    "dpr": 29.89
+  },
+  "2b/2014/L11-cleric": {
+    "dpr": 34.89
+  },
+  "2b/2014/L11-druid": {
+    "dpr": 32.32
+  },
+  "2b/2014/L11-wizard": {
+    "dpr": 34.5
+  },
+  "2b/2014/L11-sorcerer": {
+    "dpr": 34.5
+  },
+  "2b/2014/L11-warlock": {
+    "dpr": 30.26
+  },
+  "2b/2014/L11-bard": {
+    "dpr": 29
+  },
+  "2b/2014/L12-fighter": {
+    "dpr": 41.76
+  },
+  "2b/2014/L12-barbarian": {
+    "dpr": 30.61
+  },
+  "2b/2014/L12-paladin": {
+    "dpr": 49.48
+  },
+  "2b/2014/L12-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2014/L12-rogue": {
+    "dpr": 29.31
+  },
+  "2b/2014/L12-monk": {
+    "dpr": 29.89
+  },
+  "2b/2014/L12-cleric": {
+    "dpr": 33.78
+  },
+  "2b/2014/L12-druid": {
+    "dpr": 31.27
+  },
+  "2b/2014/L12-wizard": {
+    "dpr": 32.56
+  },
+  "2b/2014/L12-sorcerer": {
+    "dpr": 32.56
+  },
+  "2b/2014/L12-warlock": {
+    "dpr": 29.6
+  },
+  "2b/2014/L12-bard": {
+    "dpr": 28.03
+  },
+  "2b/2014/L13-fighter": {
+    "dpr": 41.76
+  },
+  "2b/2014/L13-barbarian": {
+    "dpr": 31.83
+  },
+  "2b/2014/L13-paladin": {
+    "dpr": 52.31
+  },
+  "2b/2014/L13-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2014/L13-rogue": {
+    "dpr": 32.63
+  },
+  "2b/2014/L13-monk": {
+    "dpr": 30.27
+  },
+  "2b/2014/L13-cleric": {
+    "dpr": 39.17
+  },
+  "2b/2014/L13-druid": {
+    "dpr": 34.87
+  },
+  "2b/2014/L13-wizard": {
+    "dpr": 40.06
+  },
+  "2b/2014/L13-sorcerer": {
+    "dpr": 40.06
+  },
+  "2b/2014/L13-warlock": {
+    "dpr": 35.67
+  },
+  "2b/2014/L13-bard": {
+    "dpr": 31.26
+  },
+  "2b/2014/L14-fighter": {
+    "dpr": 41.78
+  },
+  "2b/2014/L14-barbarian": {
+    "dpr": 31.83
+  },
+  "2b/2014/L14-paladin": {
+    "dpr": 52.31
+  },
+  "2b/2014/L14-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2014/L14-rogue": {
+    "dpr": 32.63
+  },
+  "2b/2014/L14-monk": {
+    "dpr": 29.89
+  },
+  "2b/2014/L14-cleric": {
+    "dpr": 37.83
+  },
+  "2b/2014/L14-druid": {
+    "dpr": 33.72
+  },
+  "2b/2014/L14-wizard": {
+    "dpr": 37.93
+  },
+  "2b/2014/L14-sorcerer": {
+    "dpr": 37.93
+  },
+  "2b/2014/L14-warlock": {
+    "dpr": 34.89
+  },
+  "2b/2014/L14-bard": {
+    "dpr": 36.88
+  },
+  "2b/2014/L15-fighter": {
+    "dpr": 41.78
+  },
+  "2b/2014/L15-barbarian": {
+    "dpr": 31.83
+  },
+  "2b/2014/L15-paladin": {
+    "dpr": 54.6
+  },
+  "2b/2014/L15-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2014/L15-rogue": {
+    "dpr": 36.21
+  },
+  "2b/2014/L15-monk": {
+    "dpr": 29.89
+  },
+  "2b/2014/L15-cleric": {
+    "dpr": 44.01
+  },
+  "2b/2014/L15-druid": {
+    "dpr": 37.02
+  },
+  "2b/2014/L15-wizard": {
+    "dpr": 44.01
+  },
+  "2b/2014/L15-sorcerer": {
+    "dpr": 44.01
+  },
+  "2b/2014/L15-warlock": {
+    "dpr": 34.89
+  },
+  "2b/2014/L15-bard": {
+    "dpr": 44.01
+  },
+  "2b/2014/L16-fighter": {
+    "dpr": 41.8
+  },
+  "2b/2014/L16-barbarian": {
+    "dpr": 33.65
+  },
+  "2b/2014/L16-paladin": {
+    "dpr": 54.6
+  },
+  "2b/2014/L16-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2014/L16-rogue": {
+    "dpr": 36.21
+  },
+  "2b/2014/L16-monk": {
+    "dpr": 30.27
+  },
+  "2b/2014/L16-cleric": {
+    "dpr": 44.05
+  },
+  "2b/2014/L16-druid": {
+    "dpr": 37.02
+  },
+  "2b/2014/L16-wizard": {
+    "dpr": 44.01
+  },
+  "2b/2014/L16-sorcerer": {
+    "dpr": 44.01
+  },
+  "2b/2014/L16-warlock": {
+    "dpr": 34.89
+  },
+  "2b/2014/L16-bard": {
+    "dpr": 44.01
+  },
+  "2b/2014/L17-fighter": {
+    "dpr": 52.25
+  },
+  "2b/2014/L17-barbarian": {
+    "dpr": 34.95
+  },
+  "2b/2014/L17-paladin": {
+    "dpr": 56.32
+  },
+  "2b/2014/L17-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2014/L17-rogue": {
+    "dpr": 39.42
+  },
+  "2b/2014/L17-monk": {
+    "dpr": 33.6
+  },
+  "2b/2014/L17-cleric": {
+    "dpr": 49.04
+  },
+  "2b/2014/L17-druid": {
+    "dpr": 40.48
+  },
+  "2b/2014/L17-wizard": {
+    "dpr": 66.09
+  },
+  "2b/2014/L17-sorcerer": {
+    "dpr": 66.09
+  },
+  "2b/2014/L17-warlock": {
+    "dpr": 40.62
+  },
+  "2b/2014/L17-bard": {
+    "dpr": 48.56
+  },
+  "2b/2014/L18-fighter": {
+    "dpr": 52.25
+  },
+  "2b/2014/L18-barbarian": {
+    "dpr": 34.95
+  },
+  "2b/2014/L18-paladin": {
+    "dpr": 56.32
+  },
+  "2b/2014/L18-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2014/L18-rogue": {
+    "dpr": 39.42
+  },
+  "2b/2014/L18-monk": {
+    "dpr": 33.6
+  },
+  "2b/2014/L18-cleric": {
+    "dpr": 49.04
+  },
+  "2b/2014/L18-druid": {
+    "dpr": 40.48
+  },
+  "2b/2014/L18-wizard": {
+    "dpr": 66.09
+  },
+  "2b/2014/L18-sorcerer": {
+    "dpr": 66.09
+  },
+  "2b/2014/L18-warlock": {
+    "dpr": 40.62
+  },
+  "2b/2014/L18-bard": {
+    "dpr": 66.09
+  },
+  "2b/2014/L19-fighter": {
+    "dpr": 52.21
+  },
+  "2b/2014/L19-barbarian": {
+    "dpr": 34.95
+  },
+  "2b/2014/L19-paladin": {
+    "dpr": 56.32
+  },
+  "2b/2014/L19-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2014/L19-rogue": {
+    "dpr": 42.75
+  },
+  "2b/2014/L19-monk": {
+    "dpr": 33.18
+  },
+  "2b/2014/L19-cleric": {
+    "dpr": 47.28
+  },
+  "2b/2014/L19-druid": {
+    "dpr": 39.17
+  },
+  "2b/2014/L19-wizard": {
+    "dpr": 63.12
+  },
+  "2b/2014/L19-sorcerer": {
+    "dpr": 63.12
+  },
+  "2b/2014/L19-warlock": {
+    "dpr": 40.07
+  },
+  "2b/2014/L19-bard": {
+    "dpr": 63.12
+  },
+  "2b/2014/L20-fighter": {
+    "dpr": 69.55
+  },
+  "2b/2014/L20-barbarian": {
+    "dpr": 40.39
+  },
+  "2b/2014/L20-paladin": {
+    "dpr": 56.32
+  },
+  "2b/2014/L20-ranger": {
+    "dpr": 23.24
+  },
+  "2b/2014/L20-rogue": {
+    "dpr": 42.75
+  },
+  "2b/2014/L20-monk": {
+    "dpr": 33.18
+  },
+  "2b/2014/L20-cleric": {
+    "dpr": 47.39
+  },
+  "2b/2014/L20-druid": {
+    "dpr": 39.17
+  },
+  "2b/2014/L20-wizard": {
+    "dpr": 63.12
+  },
+  "2b/2014/L20-sorcerer": {
+    "dpr": 63.12
+  },
+  "2b/2014/L20-warlock": {
+    "dpr": 40.07
+  },
+  "2b/2014/L20-bard": {
+    "dpr": 63.12
+  },
+  "size/3/L5-Low": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 1.67,
+    "win_ff": 99.99,
+    "defeat_ff": 0.01,
+    "rounds": 2.21
+  },
+  "size/3/L5-Moderate": {
+    "win": 98.42,
+    "defeat": 1.58,
+    "dies_or_dying": 14.24,
+    "win_ff": 96.7,
+    "defeat_ff": 3.3,
+    "rounds": 3.26
+  },
+  "size/3/L5-High": {
+    "win": 63.88,
+    "defeat": 36.12,
+    "dies_or_dying": 55.97,
+    "win_ff": 44.88,
+    "defeat_ff": 55.12,
+    "rounds": 5.08
+  },
+  "size/3/L11-Low": {
+    "win": 99.92,
+    "defeat": 0.08,
+    "dies_or_dying": 7.46,
+    "win_ff": 99.96,
+    "defeat_ff": 0.04,
+    "rounds": 2.06
+  },
+  "size/3/L11-Moderate": {
+    "win": 95.85,
+    "defeat": 4.15,
+    "dies_or_dying": 25.05,
+    "win_ff": 94.91,
+    "defeat_ff": 5.09,
+    "rounds": 2.4
+  },
+  "size/3/L11-High": {
+    "win": 37.47,
+    "defeat": 62.53,
+    "dies_or_dying": 80.49,
+    "win_ff": 30.99,
+    "defeat_ff": 69.01,
+    "rounds": 2.96
+  },
+  "size/5/L5-Low": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 0.66,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.16
+  },
+  "size/5/L5-Moderate": {
+    "win": 99.72,
+    "defeat": 0.28,
+    "dies_or_dying": 4.92,
+    "win_ff": 99.52,
+    "defeat_ff": 0.48,
+    "rounds": 3.68
+  },
+  "size/5/L5-High": {
+    "win": 52.25,
+    "defeat": 47.75,
+    "dies_or_dying": 59.04,
+    "win_ff": 45.78,
+    "defeat_ff": 54.22,
+    "rounds": 6.43
+  },
+  "size/5/L11-Low": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 2.93,
+    "win_ff": 99.98,
+    "defeat_ff": 0.02,
+    "rounds": 1.96
+  },
+  "size/5/L11-Moderate": {
+    "win": 84.19,
+    "defeat": 15.81,
+    "dies_or_dying": 43.58,
+    "win_ff": 72.15,
+    "defeat_ff": 27.85,
+    "rounds": 2.83
+  },
+  "size/5/L11-High": {
+    "win": 28.87,
+    "defeat": 71.13,
+    "dies_or_dying": 86.43,
+    "win_ff": 20.76,
+    "defeat_ff": 79.24,
+    "rounds": 2.71
+  },
+  "mixed/L4-5-5-6-Low": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 2.05,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.48
+  },
+  "mixed/L4-5-5-6-Moderate": {
+    "win": 99.77,
+    "defeat": 0.23,
+    "dies_or_dying": 13.43,
+    "win_ff": 99.36,
+    "defeat_ff": 0.64,
+    "rounds": 3.44
+  },
+  "mixed/L4-5-5-6-High": {
+    "win": 54.71,
+    "defeat": 45.29,
+    "dies_or_dying": 65.05,
+    "win_ff": 38.54,
+    "defeat_ff": 61.46,
+    "rounds": 5.7
+  },
+  "check/iron-golem-L10": {
+    "win": 94.52,
+    "defeat": 5.48,
+    "dies_or_dying": 53.08,
+    "win_ff": 90.28,
+    "defeat_ff": 9.72,
+    "rounds": 5.49
+  },
+  "check/iron-golem-L11": {
+    "win": 100,
+    "defeat": 0,
+    "dies_or_dying": 4.63,
+    "win_ff": 100,
+    "defeat_ff": 0,
+    "rounds": 2.26
+  },
+  "check/iron-golem-L10-plus1": {
+    "win": 99.98,
+    "defeat": 0.02,
+    "dies_or_dying": 17.72,
+    "win_ff": 99.97,
+    "defeat_ff": 0.03,
+    "rounds": 2.99
+  }
+}

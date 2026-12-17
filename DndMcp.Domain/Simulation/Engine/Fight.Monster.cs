@@ -45,6 +45,7 @@ internal sealed partial class Fight
     {
         if (!TryMonsterHeal(m, m.T.Actions) && !TryEscape(m))
         {
+            CountMonsterKept(m); // Stage 2 hook (ANTI): a full field keeps a better spell from being cast
             var (routine, action, value) = BestAction(m);
             if (routine is not null && value > 0)
             {
@@ -69,7 +70,8 @@ internal sealed partial class Fight
             }
         }
 
-        if (!m.Dead && m.Up && !m.Incapacitated && m.T.BonusActions.Length > 0 && !TryMonsterHeal(m, m.T.BonusActions))
+        var bonusTaken = BonusActionTaken(m); // Stage 3 hook (FEAT-E): a pounce's follow-up already spent the Bonus Action
+        if (!bonusTaken && !m.Dead && m.Up && !m.Incapacitated && m.T.BonusActions.Length > 0 && !TryMonsterHeal(m, m.T.BonusActions))
         {
             MonsterAction? best = null;
             var bestValue = 0.0;
@@ -209,7 +211,17 @@ internal sealed partial class Fight
     /// </summary>
     private bool Available(Creature m, MonsterAction action, int depth = 0)
     {
-        if (action.Concentration && m.ConcentrationToken != 0)
+        // Q2 (FEAT-S check FS2): the monster is still concentrating only while its spell holds a condition. A Fear whose
+        // targets have all saved holds nothing, and a caster may drop concentration at any time, so it recasts (as a PC does,
+        // Fight.Pc.cs CastSaveEffect). Recasting ends the empty token through StartConcentration.
+        // FP1 (FEAT-PIN check): a concentration antimagic field the monster carries holds its concentration with no linked
+        // condition, but it is not "nothing": the carrier does not drop its own field to start a spell.
+        if (action.Concentration && m.ConcentrationToken != 0 && (LinkedConditions(m.ConcentrationToken) > 0 || HoldsConcentrationField(m)))
+        {
+            return false;
+        }
+
+        if (_fields is not null && !FieldAllows(m, action)) // Stage 2 hook (ANTI): no spell or own magic from inside a full field
         {
             return false;
         }
@@ -281,6 +293,24 @@ internal sealed partial class Fight
         }
     }
 
+    /// <summary>
+    /// Gives back the spell slot a monster's countered spell took from its slot pool (lane ANTI A4, the 2024 Counterspell;
+    /// B45): the pool half of <see cref="Consume"/>, even when a routine paid the use. The usage half (uses a day, recharge,
+    /// the routine's count) is never restored: only a spell slot comes back (S51). No 2024 SRD monster has slots, but a 2014
+    /// stat block with a slot pool (the Lich, the Mage …) may fight under 2024 rules. Draws no die.
+    /// </summary>
+    internal static void RefundMonsterSlot(Creature m, MonsterAction action)
+    {
+        if (action.PoolSlot < 0 || m.PoolUsed[action.PoolSlot] <= 0 ||
+            !m.T.PoolNames[action.PoolSlot].StartsWith("slot:", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        m.PoolLeft[action.PoolSlot]++;
+        m.PoolUsed[action.PoolSlot]--;
+    }
+
     private void Execute(Creature m, MonsterAction action, int depth = 0)
     {
         if (!CanStillAct(m) && !action.IsUseActions)
@@ -322,17 +352,43 @@ internal sealed partial class Fight
         {
             // Several attack rolls per use (Scorching Ray): one use spent, each roll at its own pick.
             var melee = MeleeUse(m, action);
+            var started = false; // the first roll that is not skipped spends the use and meets the gate
             for (var roll = 0; roll < action.AttackRolls && CanStillAct(m); roll++)
             {
-                var target = PickTarget(m, melee);
+                AimSpell(m, action); // Stage 3 hook (FEAT-E): a spell aims away from a creature it cannot affect
+                var target = PickTarget(m, melee, magical: _fields is not null && action.IsSpell); // Stage 2 hook (ANTI): a spell aims where it works
                 if (target is null)
                 {
                     break;
                 }
 
-                if (roll == 0)
+                if (action.IsSpell && SpellShieldedOpponents(m) && SpellShielded(target, action.Source.SpellLevel ?? 1, true)) // Stage 3 hook (FEAT-E): a ray at a creature it cannot affect
                 {
+                    if (!started)
+                    {
+                        _log?.Line($"    {target.Label} is not affected by the spell");
+                    }
+
+                    continue;
+                }
+
+                if (_fields is not null && !action.IsSpell && StoneTarget(m, melee) is { } stone) // Stage 2 hook (ANTI): the stone rule
+                {
+                    target = stone;
+                }
+
+                if (!started)
+                {
+                    started = true;
                     Consume(m, action);
+                    if (action.IsSpell && MonsterBlockedAt(m, action, target)) // Stage 2 hook (ANTI): the gate, once for every roll of the spell
+                    {
+                        break;
+                    }
+                }
+                else if (_fields is not null && action.IsSpell && !MagicReaches(m, target)) // Stage 2 hook (ANTI): a later ray at a creature in a full field
+                {
+                    continue;
                 }
 
                 MonsterAttack(m, action, target, melee);
@@ -355,7 +411,7 @@ internal sealed partial class Fight
     }
 
     /// <summary>A melee attack usable at range too is thrown from the back line.</summary>
-    private static bool MeleeUse(Creature m, MonsterAction action) => action.Melee && !(action.AlsoRanged && !m.T.Front);
+    private static bool MeleeUse(Creature m, MonsterAction action) => action.Melee && !(action.AlsoRanged && !m.Front);
 
     private void MonsterAttack(Creature m, MonsterAction action, Creature target, bool melee)
     {
@@ -367,10 +423,17 @@ internal sealed partial class Fight
         }
 
         var mode = AttackMode(m, target, melee, advantage, false, out var autoCrit);
-        var bonus = action.AttackBonus - ExhaustionPenalty(m);
+        var bonus = action.AttackBonus - ExhaustionPenalty(m) +
+                    MartialAttackBonus(m, target) + // Stage 2 hook (MARTIAL): Sundering Blow
+                    AllyAttackBonus(m); // Stage 2 hook (ALLY): Bless
         var face = RollD20(mode, false, false, out var faces);
         var ac = ArmorClass(target);
         var critFace = face == 20;
+        if (!critFace && face != 1 && face + bonus < ac)
+        {
+            bonus += AllyRescueAttack(m, face + bonus, ac); // Stage 2 hook (ALLY): Bardic Inspiration on a miss
+        }
+
         var hit = critFace || (face != 1 && face + bonus >= ac);
         if (hit && !critFace && Parried(target, melee, face + bonus, ac))
         {
@@ -382,6 +445,8 @@ internal sealed partial class Fight
         {
             _log.Line($"  {action.Name} vs {target.Label}: d20 {faces}{Signed(bonus)} = {face + bonus} vs AC {ac} → {(crit ? "critical hit" : hit ? "hit" : "miss")}");
         }
+
+        AfterMonsterAttack(m, action, target, hit); // Stage 3 hook (FEAT-E): a charge is spent by its first attack roll; a pounce's follow-up
 
         if (!hit)
         {
@@ -404,6 +469,11 @@ internal sealed partial class Fight
 
         foreach (var effect in action.OnHit)
         {
+            if (SkipRider(m, effect)) // Stage 3 hook (FEAT-E): a charge rider that is not ready
+            {
+                continue;
+            }
+
             if (effect.Kind == K.EffectKinds.Damage)
             {
                 foreach (var part in effect.Damage)
@@ -432,13 +502,21 @@ internal sealed partial class Fight
             }
         }
 
-        ApplyDamage(m, target, damage, action.Magical, false, false, crit, false);
+        HitEndsConcentration(m, target); // Stage 2 hook (ANTI): hits_end_concentration, before the damage so no concentration save is rolled
+        DeflectHit(target, m, damage, !melee, !action.IsSpell); // Stage 3 hook (DEFLECT): a monk's Deflect Attacks reduces the hit
+        var dealt = ApplyDamage(m, target, damage, MonsterMagical(m, action, target), false, false, crit, // Stage 2 hook (ANTI): magic lost in a full field
+                                UncannyDodge(target, m)); // Stage 2 hook (MARTIAL): Uncanny Dodge halves the hit
 
         foreach (var effect in action.OnHit)
         {
             if (target.Dead)
             {
                 break;
+            }
+
+            if (SkipRider(m, effect) || MonsterRider(m, target, effect, dealt)) // Stage 3 hooks (FEAT-E): a charge rider not ready; a rider the engine handles itself (a drain)
+            {
+                continue;
             }
 
             if (effect.Kind == K.EffectKinds.Save && effect.Save is { } save)
@@ -460,7 +538,8 @@ internal sealed partial class Fight
 
                 var fits = FitsSize(target, effect.MaxSize);
                 ResolveSave(m, target, save.Ability, save.Dc, save.OnSuccess, action.Magical, rolled, fits ? effect.Condition : null,
-                    ConcentrationTokenFor(m, action), action.Name, fits ? effect.ExtraConditions : null, effect.ImmunityIndex, lethal: effect.KillAtOrBelowHp is not null);
+                    ConcentrationTokenFor(m, action), action.Name, fits ? effect.ExtraConditions : null, effect.ImmunityIndex, lethal: effect.KillAtOrBelowHp is not null,
+                    advantage: SaveWithAdvantage(target, save)); // Stage 3 hook (FEAT-S): Advantage on the save
             }
             else if (effect.Kind == K.EffectKinds.Condition && FitsSize(target, effect.MaxSize))
             {
@@ -506,7 +585,8 @@ internal sealed partial class Fight
         }
         else
         {
-            PickDistinct(m, action.Targets, targets, action.ImmunityIndex, action.KillAtOrBelowHp);
+            PickDistinct(m, action.Targets, targets, action.ImmunityIndex, action.AimAtOrBelowHp,
+                         magical: _fields is not null && (action.IsSpell || action.Magical)); // Stage 2 hook (ANTI): not into a full field
         }
 
         if (targets.Count == 0 || action.Save is not { } save)
@@ -515,6 +595,11 @@ internal sealed partial class Fight
         }
 
         Consume(m, action);
+        if (MonsterBlocked(m, action, targets)) // Stage 2 hook (ANTI): the gate (a spell), or a full field (magic)
+        {
+            return;
+        }
+
         var token = action.Concentration && (action.Condition is not null || action.ExtraConditions.Length > 0) ? StartConcentration(m, action.Name, 0, deactivates: false) : 0;
         int[]? rolled = null;
         if (action.Damage.Length > 0)
@@ -530,8 +615,18 @@ internal sealed partial class Fight
 
         foreach (var target in targets.ToArray())
         {
-            ResolveSave(m, target, save.Ability, save.Dc, save.OnSuccess, action.Magical, rolled, action.Condition, token, action.Name, action.ExtraConditions,
-                action.ImmunityIndex, lethal: KilledOutright(action.KillAtOrBelowHp, target));
+            var dealt = ResolveSave(m, target, save.Ability, save.Dc, save.OnSuccess, action.Magical, rolled, action.Condition, token, action.Name, action.ExtraConditions,
+                action.ImmunityIndex, lethal: KilledOutright(action.KillAtOrBelowHp, target), advantage: SaveWithAdvantage(target, save)); // Stage 3 hook (FEAT-S): Advantage on the save
+            // Q1 (FEAT-N check FN4): a save action's hit point maximum drain takes the damage this target took. The length
+            // test keeps every other save action from drawing a die.
+            // FP7: a target the save's damage killed outright takes no drain (MonsterAttack's rider loop stops on a dead target too).
+            if (action.OnHit.Length > 0 && !target.Dead)
+            {
+                foreach (var effect in action.OnHit)
+                {
+                    MonsterRider(m, target, effect, dealt);
+                }
+            }
         }
 
         if (token != 0 && LinkedConditions(token) == 0)
@@ -578,6 +673,11 @@ internal sealed partial class Fight
             }
 
             Consume(m, action);
+            if (MonsterBlocked(m, action, _monsterTargets)) // Stage 2 hook (ANTI): the gate (a spell), or a full field (magic)
+            {
+                return;
+            }
+
             var rolled = _aoe;
             RollParts(action.Damage, rolled, false);
             if (_log is not null)
@@ -587,6 +687,11 @@ internal sealed partial class Fight
 
             foreach (var target in _monsterTargets.ToArray())
             {
+                if (AutoHitCondition(m, target, action)) // Stage 3 hook (FEAT-S): Power Word Stun, before the slay rule
+                {
+                    continue;
+                }
+
                 if (KilledOutright(action.KillAtOrBelowHp, target))
                 {
                     Slay(m, target, action.Name);
@@ -603,10 +708,21 @@ internal sealed partial class Fight
         var used = false;
         for (var dart = 0; dart < action.Targets; dart++)
         {
-            var target = PickTarget(m, false, action.KillAtOrBelowHp);
+            AimSpell(m, action); // Stage 3 hook (FEAT-E): a spell aims away from a creature it cannot affect
+            var target = PickTarget(m, false, action.AimAtOrBelowHp, magical: _fields is not null && (action.IsSpell || action.Magical)); // Stage 2 hook (ANTI)
             if (target is null)
             {
                 break;
+            }
+
+            if (action.IsSpell && SpellShieldedOpponents(m) && SpellShielded(target, action.Source.SpellLevel ?? 1, false)) // Stage 3 hook (FEAT-E): a dart at a creature it cannot affect
+            {
+                if (!used)
+                {
+                    _log?.Line($"    {target.Label} is not affected by the spell");
+                }
+
+                continue;
             }
 
             if (!used)
@@ -617,6 +733,20 @@ internal sealed partial class Fight
                 {
                     _log.Line($"  {action.Name}");
                 }
+
+                if (MonsterBlockedAt(m, action, target)) // Stage 2 hook (ANTI): the gate, once for every dart
+                {
+                    break;
+                }
+            }
+            else if (_fields is not null && (action.IsSpell || action.Magical) && !MagicReaches(m, target)) // Stage 2 hook (ANTI): a later dart at a creature in a full field
+            {
+                continue;
+            }
+
+            if (AutoHitCondition(m, target, action)) // Stage 3 hook (FEAT-S): Power Word Stun, before the slay rule
+            {
+                continue;
             }
 
             // Power Word Kill: "If the target has 100 Hit Points or fewer, it dies. Otherwise, it takes 12d12 Psychic damage."
@@ -655,7 +785,8 @@ internal sealed partial class Fight
         _picked.Clear();
         foreach (var c in _c)
         {
-            if (c.Side == m.Side && c.Up && c.Hp <= threshold * c.MaxHp && c.Hp < c.MaxHp && (!action.SelfOnly || c == m))
+            if (c.Side == m.Side && c.Up && c.Hp <= threshold * c.MaxHp && c.Hp < c.MaxHp && (!action.SelfOnly || c == m) && CanBeHelped(c) && // Stage 2 hook (ANTI): never an object
+                (!(action.IsSpell || action.Magical) || MagicReaches(m, c))) // Stage 2 hook (ANTI): magic never reaches into a full field
             {
                 _picked.Add(c);
             }
@@ -671,6 +802,16 @@ internal sealed partial class Fight
         if (_log is not null)
         {
             _log.Line($"  {action.Name}");
+        }
+
+        if (_fields is not null && _picked.Count > action.Targets)
+        {
+            _picked.RemoveRange(action.Targets, _picked.Count - action.Targets); // the gate checks the creatures it heals
+        }
+
+        if (MonsterBlocked(m, action, _picked)) // Stage 2 hook (ANTI): the gate (a spell); the use stays spent
+        {
+            return true;
         }
 
         for (var i = 0; i < Math.Min(action.Targets, _picked.Count); i++)
@@ -752,12 +893,18 @@ internal sealed partial class Fight
     {
         var melee = MeleeUse(m, action);
         FillCandidates(m, melee);
+        if (action.IsSpell)
+        {
+            DropFullyCovered(m, keepOne: true); // Stage 2 hook (ANTI): valued where Execute aims it
+            AimSpell(m, action); DropShielded(); // Stage 3 hook (FEAT-E): valued where Execute aims it, away from a creature it cannot affect
+        }
+
         if (_candidates.Count == 0)
         {
             return 0;
         }
 
-        var policy = _setup.Targeting(m.Side);
+        var policy = _setup.Targeting(m);
         if (policy is SimulationValues.Targeting.FocusFire or SimulationValues.Targeting.Threat || _setup.Dummy)
         {
             var pick = _setup.Dummy ? PickTarget(m, melee)! : Choose(_candidates, policy);
@@ -782,7 +929,7 @@ internal sealed partial class Fight
     /// </summary>
     private double EffectValue(Creature m, MonsterAction action)
     {
-        if (action.KillAtOrBelowHp is not null && action.AreaCount == 0 && action.Targets == 1 && (action.IsSave || action.IsAutoHit) &&
+        if (action.AimAtOrBelowHp is not null && action.AreaCount == 0 && action.Targets == 1 && (action.IsSave || action.IsAutoHit) &&
             KillAimedValue(m, action) is { } aimed)
         {
             return aimed;
@@ -800,7 +947,7 @@ internal sealed partial class Fight
                 }
 
                 count++;
-                total += action.IsSave ? SaveValue(m, action, c) : AutoHitValue(action, c);
+                total += (action.IsSave ? SaveValue(m, action, c) : AutoHitValue(m, action, c)) * MonsterFactor(m, action, c); // Stage 2 hook (ANTI): × the field factor
             }
 
             if (count == 0)
@@ -830,40 +977,47 @@ internal sealed partial class Fight
             DropImmune(m, action.ImmunityIndex);
         }
 
-        if (!KillableAmong(action.KillAtOrBelowHp))
+        if (!KillableAmong(action.AimAtOrBelowHp))
         {
             return null;
         }
 
-        var policy = _setup.Targeting(m.Side);
+        var policy = _setup.Targeting(m);
         if (policy is SimulationValues.Targeting.FocusFire or SimulationValues.Targeting.Threat)
         {
             var pick = Choose(_killable, policy);
-            return action.IsSave ? SaveValue(m, action, pick) : AutoHitValue(action, pick);
+            return (action.IsSave ? SaveValue(m, action, pick) : AutoHitValue(m, action, pick)) * MonsterFactor(m, action, pick); // Stage 2 hook (ANTI): × the field factor
         }
 
         var sum = 0.0;
         foreach (var c in _killable)
         {
-            sum += action.IsSave ? SaveValue(m, action, c) : AutoHitValue(action, c);
+            sum += (action.IsSave ? SaveValue(m, action, c) : AutoHitValue(m, action, c)) * MonsterFactor(m, action, c); // Stage 2 hook (ANTI): × the field factor
         }
 
         return sum / _killable.Count;
     }
 
-    private double AttackValue(Creature m, MonsterAction action, Creature target, bool melee)
+    internal double AttackValue(Creature m, MonsterAction action, Creature target, bool melee)
     {
         var mode = AttackMode(m, target, melee, TraitAdvantage(m, target, melee), false, out var autoCrit, consume: false);
         var (hit, crit) = Odds(action.AttackBonus - ExhaustionPenalty(m), ArmorClass(target), 20, mode, false, false, null, 0, autoCrit);
-        var factor = action.Damage.Length > 0 ? Factor(target, action.Damage[0].Type, action.Magical) : 1;
+        var factor = action.Damage.Length > 0 ? Factor(target, action.Damage[0].Type, MonsterMagical(m, action, target)) : 1; // Stage 2 hook (ANTI): magic lost in a full field
+        var field = MonsterFactor(m, action, target); // Stage 2 hook (ANTI): a spell attack × the field factor
         if (KilledOutright(action.KillAtOrBelowHp, target))
         {
-            return hit * Math.Max(KillValue(target), action.MeanDamage * factor);
+            return field * hit * Math.Max(KillValue(target), action.MeanDamage * factor);
         }
 
-        var value = (hit * action.MeanDamage * factor) + (crit * action.MeanCritExtra * factor);
+        var value = (hit * action.MeanDamage * factor) + (crit * action.MeanCritExtra * factor) +
+                    ChargeValue(m, action, target); // Stage 3 hook (FEAT-E): a charge rider's mean while the charge is ready
         foreach (var effect in action.OnHit)
         {
+            if (effect.Charge) // valued by ChargeValue alone, and not in the mean above
+            {
+                continue;
+            }
+
             if (target.IsImmuneToEffect(m.Id, effect.ImmunityIndex))
             {
                 continue;
@@ -872,7 +1026,7 @@ internal sealed partial class Fight
             var fits = FitsSize(target, effect.MaxSize);
             if (effect.Kind == K.EffectKinds.Save && effect.Save is { } save)
             {
-                var fail = SavingThrowFail(target, save.Ability, save.Dc, action.Magical);
+                var fail = SavingThrowFail(target, save.Ability, save.Dc, action.Magical, SaveWithAdvantage(target, save)); // Stage 3 hook (FEAT-S)
                 if (effect.KillAtOrBelowHp is not null)
                 {
                     value += KilledOutright(effect.KillAtOrBelowHp, target) ? hit * fail * KillValue(target) : 0;
@@ -896,7 +1050,7 @@ internal sealed partial class Fight
             }
         }
 
-        return value;
+        return field * value;
     }
 
     private double SaveValue(Creature m, MonsterAction action, Creature target)
@@ -907,7 +1061,7 @@ internal sealed partial class Fight
         }
 
         var save = action.Save!;
-        var fail = SavingThrowFail(target, save.Ability, save.Dc, action.Magical);
+        var fail = SavingThrowFail(target, save.Ability, save.Dc, action.Magical, SaveWithAdvantage(target, save)); // Stage 3 hook (FEAT-S)
         var mean = action.MeanDamage * (action.Damage.Length > 0 ? Factor(target, action.Damage[0].Type, action.Magical) : 1);
         var evasion = Evades(target, save.Ability, save.OnSuccess);
         var onFail = evasion ? mean / 2 : mean;
@@ -922,10 +1076,11 @@ internal sealed partial class Fight
     }
 
     /// <summary>An auto-hit's E[damage] on one creature (per dart), or what its outright kill takes when the creature is at or below the threshold.</summary>
-    private static double AutoHitValue(MonsterAction action, Creature target)
+    private double AutoHitValue(Creature m, MonsterAction action, Creature target)
     {
         var mean = action.MeanDamage * Factor(target, action.Damage.Length > 0 ? action.Damage[0].Type : DamageTypes.Typeless, action.Magical);
-        return KilledOutright(action.KillAtOrBelowHp, target) ? Math.Max(mean, KillValue(target)) : mean;
+        return (KilledOutright(action.KillAtOrBelowHp, target) ? Math.Max(mean, KillValue(target)) : mean) +
+               AutoHitConditionValue(m, action, target); // Stage 3 hook (FEAT-S): Power Word Stun's condition
     }
 
     /// <summary>
@@ -937,14 +1092,23 @@ internal sealed partial class Fight
     private static double KillValue(Creature target) => target.Hp + target.TempHp;
 
     /// <summary>The conditions one failed save or hit imposes together, each by <see cref="ConditionValue"/>.</summary>
-    private static double ConditionsValue(Creature target, ConditionTemplate? condition, ConditionTemplate[] extra)
+    internal double ConditionsValue(Creature target, ConditionTemplate? condition, ConditionTemplate[] extra)
     {
-        var value = condition is not null ? ConditionValue(target, condition.Condition) : 0;
+        var value = condition is not null ? ConditionValueOf(target, condition) : 0;
         foreach (var more in extra)
         {
-            value += ConditionValue(target, more.Condition);
+            value += ConditionValueOf(target, more);
         }
 
         return value;
     }
+
+    /// <summary>
+    /// One imposed condition's value: <see cref="ConditionValue"/>, except a condition that makes its holder lose its turns
+    /// (Fear, Dominate, Command), which is worth its holder's whole threat for as many turns as it is expected to cost
+    /// (<see cref="TurnCostValue"/>), and nothing when the holder is immune to the condition it names or is already losing
+    /// its turns.
+    /// </summary>
+    private double ConditionValueOf(Creature target, ConditionTemplate template) =>
+        !template.LosesTurns ? ConditionValue(target, template.Condition) : TurnCostValue(target, template);
 }
